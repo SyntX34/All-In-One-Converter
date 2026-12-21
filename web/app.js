@@ -36,12 +36,45 @@ document.getElementById("btn-img2pdf").addEventListener("click", async () => {
   const files = document.getElementById("img-files").files;
   if (!files.length) return setStatus("Select at least one image.");
   const fd = new FormData();
+  fd.append("page_size", document.getElementById("pdf-page-size").value);
+  fd.append("margin", document.getElementById("pdf-margin").value);
   for (const f of files) fd.append("file", f);
   setStatus("Converting images to PDF...");
   const res = await fetch("/api/img2pdf", { method: "POST", body: fd });
   if (!res.ok) return setStatus(`Error: ${await res.text()}`);
   downloadBlob(await res.blob(), "converted.pdf");
   setStatus("PDF downloaded.");
+});
+
+document.getElementById("btn-pdf-merge").addEventListener("click", async () => {
+  const files = document.getElementById("pdf-merge-files").files;
+  if (!files.length) return setStatus("Select at least two PDFs to merge.");
+  const fd = new FormData();
+  for (const f of files) fd.append("file", f);
+  setStatus("Merging PDFs...");
+  const res = await fetch("/api/pdf-merge", { method: "POST", body: fd });
+  if (!res.ok) return setStatus(`Error: ${await res.text()}`);
+  downloadBlob(await res.blob(), "merged.pdf");
+  setStatus("Merged PDF downloaded.");
+});
+
+document.getElementById("btn-pdf-split").addEventListener("click", async () => {
+  const file = document.getElementById("pdf-split-file").files[0];
+  if (!file) return setStatus("Select a PDF to split.");
+  const mode = document.getElementById("pdf-split-mode").value;
+  const spec = document.getElementById("pdf-split-spec").value;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("mode", mode);
+  if (mode === "chunk") fd.append("chunk", spec || "2");
+  if (mode === "ranges") fd.append("ranges", spec);
+  setStatus("Splitting PDF...");
+  const res = await fetch("/api/pdf-split", { method: "POST", body: fd });
+  const text = await res.text();
+  document.getElementById("pdf-split-out").textContent = res.ok
+    ? JSON.stringify(JSON.parse(text), null, 2)
+    : `Error: ${text}`;
+  setStatus(res.ok ? "PDF split complete." : "Split failed.");
 });
 
 document.getElementById("btn-doc2pdf").addEventListener("click", async () => {

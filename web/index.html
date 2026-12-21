@@ -17,10 +17,41 @@
 
   <main class="grid">
     <section class="card">
-      <h2>Images &rarr; PDF</h2>
-      <p>Combine JPEG, PNG, WebP, BMP, or TIFF images into a single PDF.</p>
+      <h2>Images &rarr; 1 PDF</h2>
+      <p>Combine multiple JPEG, PNG, WebP, BMP, or TIFF images into one configurable PDF.</p>
       <input type="file" id="img-files" multiple accept="image/*" />
+      <div class="row">
+        <select id="pdf-page-size">
+          <option value="auto" selected>Auto Size</option>
+          <option value="a4">A4</option>
+          <option value="letter">Letter</option>
+        </select>
+        <input type="number" id="pdf-margin" value="0" min="0" max="144" placeholder="Margin (pt)" />
+      </div>
       <button id="btn-img2pdf">Convert to PDF</button>
+    </section>
+
+    <section class="card">
+      <h2>Merge PDFs &rarr; 1 PDF</h2>
+      <p>Combine multiple PDF files into a single document in order.</p>
+      <input type="file" id="pdf-merge-files" multiple accept=".pdf" />
+      <button id="btn-pdf-merge">Merge PDFs</button>
+    </section>
+
+    <section class="card">
+      <h2>Split 1 PDF &rarr; Multiple</h2>
+      <p>Split a multi-page PDF by each page, chunk size, or custom ranges (e.g. 1-3,4-6).</p>
+      <input type="file" id="pdf-split-file" accept=".pdf" />
+      <div class="row">
+        <select id="pdf-split-mode">
+          <option value="each" selected>Every Page</option>
+          <option value="chunk">Fixed Chunk</option>
+          <option value="ranges">Custom Ranges</option>
+        </select>
+        <input type="text" id="pdf-split-spec" placeholder="Chunk (e.g. 2) or 1-3,4-6" />
+      </div>
+      <button id="btn-pdf-split">Split PDF</button>
+      <pre id="pdf-split-out"></pre>
     </section>
 
     <section class="card">

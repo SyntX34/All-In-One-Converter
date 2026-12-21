@@ -4,12 +4,14 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
-use omni_core::image_pdf::images_to_pdf;
+use omni_core::image_pdf::images_to_pdf_with_layout;
 use omni_core::image_tools::{
     image_to_ico, image_to_svg_code, IcoOptions, ResizeQuality, SvgMode, SvgOptions,
 };
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::analyze_bytes;
+use omni_core::pdf_tools::{merge_pdfs, parse_page_ranges, pdf_info, split_pdf, SplitMode};
+use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::sysinfo_probe::collect_hardware_info;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -43,7 +45,31 @@ async fn api_inspect(mut multipart: Multipart) -> Response {
 
 async fn api_img2pdf(mut multipart: Multipart) -> Response {
     let mut temp_inputs = Vec::new();
+    let mut page_size = PageSize::Auto;
+    let mut landscape = false;
+    let mut margin_pt: f32 = 0.0;
+
     while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "page_size" {
+            if let Ok(v) = field.text().await {
+                page_size = PageSize::from_str_loose(&v);
+            }
+            continue;
+        } else if name == "landscape" {
+            if let Ok(v) = field.text().await {
+                landscape = v == "true" || v == "1";
+            }
+            continue;
+        } else if name == "margin" {
+            if let Ok(v) = field.text().await {
+                if let Ok(m) = v.trim().parse::<f32>() {
+                    margin_pt = m;
+                }
+            }
+            continue;
+        }
+
         let ext = field
             .file_name()
             .and_then(|n| n.rsplit('.').next())
@@ -62,7 +88,12 @@ async fn api_img2pdf(mut multipart: Multipart) -> Response {
     }
 
     let out_pdf = unique_temp_path("out", "pdf");
-    let res = images_to_pdf(&temp_inputs, &out_pdf);
+    let layout = ImagePdfLayout {
+        page_size,
+        landscape,
+        margin_pt,
+    };
+    let res = images_to_pdf_with_layout(&temp_inputs, &out_pdf, layout);
     for p in &temp_inputs {
         let _ = std::fs::remove_file(p);
     }
@@ -352,6 +383,119 @@ async fn api_img2svg(mut multipart: Multipart) -> Response {
     }
 }
 
+async fn api_pdf_merge(mut multipart: Multipart) -> Response {
+    let mut temp_inputs = Vec::new();
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if let Ok(bytes) = field.bytes().await {
+            let p = unique_temp_path("merge_in", "pdf");
+            if std::fs::write(&p, &bytes).is_ok() {
+                temp_inputs.push(p);
+            }
+        }
+    }
+
+    if temp_inputs.is_empty() {
+        return (StatusCode::BAD_REQUEST, "No PDF files uploaded").into_response();
+    }
+
+    let out_pdf = unique_temp_path("merged", "pdf");
+    let res = merge_pdfs(&temp_inputs, &out_pdf);
+    for p in &temp_inputs {
+        let _ = std::fs::remove_file(p);
+    }
+
+    match res.and_then(|_| std::fs::read(&out_pdf).map_err(omni_core::OmniError::Io)) {
+        Ok(pdf_bytes) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (
+                [
+                    (header::CONTENT_TYPE, "application/pdf"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"merged.pdf\"",
+                    ),
+                ],
+                pdf_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+async fn api_pdf_split(mut multipart: Multipart) -> Response {
+    let mut in_path: Option<PathBuf> = None;
+    let mut mode_str = "each".to_string();
+    let mut ranges_str = String::new();
+    let mut chunk_size: u32 = 1;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "mode" {
+            if let Ok(v) = field.text().await {
+                mode_str = v;
+            }
+        } else if name == "ranges" {
+            if let Ok(v) = field.text().await {
+                ranges_str = v;
+            }
+        } else if name == "chunk" {
+            if let Ok(v) = field.text().await {
+                if let Ok(c) = v.trim().parse::<u32>() {
+                    chunk_size = c.max(1);
+                }
+            }
+        } else if name == "file" {
+            if let Ok(bytes) = field.bytes().await {
+                let p = unique_temp_path("split_in", "pdf");
+                if std::fs::write(&p, &bytes).is_ok() {
+                    in_path = Some(p);
+                }
+            }
+        }
+    }
+
+    let Some(src) = in_path else {
+        return (StatusCode::BAD_REQUEST, "No PDF uploaded").into_response();
+    };
+
+    let split_dir = unique_temp_path("split_dir", "d");
+    let res = pdf_info(&src).and_then(|info| {
+        let mode = if mode_str == "ranges" && !ranges_str.trim().is_empty() {
+            SplitMode::Ranges(parse_page_ranges(&ranges_str, info.page_count as u32)?)
+        } else if mode_str == "chunk" {
+            SplitMode::Chunk(chunk_size)
+        } else {
+            SplitMode::EachPage
+        };
+        split_pdf(&src, &split_dir, &mode)
+    });
+    let _ = std::fs::remove_file(&src);
+
+    match res {
+        Ok(files) => {
+            /* Return JSON list of created file count and first PDF or ZIP summary. */
+            let names: Vec<String> = files
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(ToOwned::to_owned))
+                .collect();
+            let _ = std::fs::remove_dir_all(&split_dir);
+            Json(serde_json::json!({
+                "split_count": names.len(),
+                "files": names
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&split_dir);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let app = Router::new()
@@ -361,6 +505,8 @@ async fn main() {
         .route("/api/img2ico", post(api_img2ico))
         .route("/api/img2svg", post(api_img2svg))
         .route("/api/doc2pdf", post(api_doc2pdf))
+        .route("/api/pdf-merge", post(api_pdf_merge))
+        .route("/api/pdf-split", post(api_pdf_split))
         .route("/api/vid2aud", post(api_vid2aud))
         .fallback_service(ServeDir::new("web"))
         .layer(CorsLayer::permissive());

@@ -1,13 +1,17 @@
 use clap::{Parser, Subcommand};
 use omni_core::data_tools::{csv_to_json, file_to_data_uri, json_to_csv};
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
-use omni_core::image_pdf::{convert_image, images_to_pdf};
+use omni_core::image_pdf::{convert_image, images_to_pdf_with_layout};
 use omni_core::image_tools::{
     image_to_ico, image_to_svg_code, transform_image, IcoOptions, ImageTransformOptions,
     ResizeQuality, SvgMode, SvgOptions,
 };
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::{analyze_file, recover_jpeg_bytes};
+use omni_core::pdf_tools::{
+    merge_pdfs, parse_page_ranges, pdf_info, rotate_pdf, split_pdf, SplitMode,
+};
+use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::sysinfo_probe::collect_hardware_info;
 use std::path::PathBuf;
 
@@ -45,8 +49,53 @@ enum Commands {
     Img2pdf {
         #[arg(short, long)]
         output: PathBuf,
+        #[arg(long, default_value = "auto")]
+        page_size: String,
+        #[arg(long, default_value_t = false)]
+        landscape: bool,
+        #[arg(long, default_value_t = 0.0)]
+        margin: f32,
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
+    },
+
+    /* Inspect PDF version and page count. */
+    PdfInfo {
+        input: PathBuf,
+    },
+
+    /* Split a multi-page PDF into multiple PDFs (each page, fixed chunk, or custom ranges). */
+    PdfSplit {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        out_dir: PathBuf,
+        #[arg(long, default_value = "each")]
+        mode: String,
+        #[arg(long)]
+        chunk: Option<u32>,
+        #[arg(long)]
+        ranges: Option<String>,
+    },
+
+    /* Merge multiple PDFs into a single PDF. */
+    PdfMerge {
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+    },
+
+    /* Rotate all or selected pages of a PDF (90, 180, 270). */
+    PdfRotate {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value_t = 90)]
+        degrees: i32,
+        #[arg(long)]
+        pages: Option<String>,
     },
 
     /* Convert an image between formats (e.g. png -> jpg, webp -> png). */
@@ -187,9 +236,66 @@ fn main() {
                     Ok(())
                 })
         }
-        Commands::Img2pdf { output, inputs } => images_to_pdf(&inputs, &output).map(|_| {
-            println!("Created PDF: {}", output.display());
+        Commands::Img2pdf {
+            output,
+            page_size,
+            landscape,
+            margin,
+            inputs,
+        } => {
+            let layout = ImagePdfLayout {
+                page_size: PageSize::from_str_loose(&page_size),
+                landscape,
+                margin_pt: margin,
+            };
+            images_to_pdf_with_layout(&inputs, &output, layout).map(|_| {
+                println!("Created PDF: {}", output.display());
+            })
+        }
+        Commands::PdfInfo { input } => pdf_info(&input).map(|info| {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&info).unwrap_or_default()
+            );
         }),
+        Commands::PdfSplit {
+            input,
+            out_dir,
+            mode,
+            chunk,
+            ranges,
+        } => pdf_info(&input).and_then(|info| {
+            let split_mode = if let Some(r) = ranges {
+                SplitMode::Ranges(parse_page_ranges(&r, info.page_count as u32)?)
+            } else if let Some(n) = chunk {
+                SplitMode::Chunk(n)
+            } else if mode.eq_ignore_ascii_case("chunk") {
+                SplitMode::Chunk(2)
+            } else {
+                SplitMode::EachPage
+            };
+            split_pdf(&input, &out_dir, &split_mode).map(|files| {
+                println!("Created {} PDFs in {}", files.len(), out_dir.display());
+            })
+        }),
+        Commands::PdfMerge { output, inputs } => merge_pdfs(&inputs, &output).map(|_| {
+            println!("Merged {} PDFs into {}", inputs.len(), output.display());
+        }),
+        Commands::PdfRotate {
+            input,
+            output,
+            degrees,
+            pages,
+        } => {
+            let page_list: Option<Vec<u32>> = pages.map(|s| {
+                s.split(',')
+                    .filter_map(|p| p.trim().parse::<u32>().ok())
+                    .collect()
+            });
+            rotate_pdf(&input, &output, degrees, page_list.as_deref()).map(|_| {
+                println!("Saved rotated PDF: {}", output.display());
+            })
+        }
         Commands::ImgConvert { input, output } => convert_image(&input, &output).map(|_| {
             println!("Converted image: {}", output.display());
         }),

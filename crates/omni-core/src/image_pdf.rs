@@ -1,8 +1,16 @@
-use crate::pdf_writer::{write_image_pdf, PdfImagePage};
+use crate::pdf_writer::{write_image_pdf_with_layout, ImagePdfLayout, PdfImagePage};
 use crate::{OmniError, Result};
 use std::path::{Path, PathBuf};
 
 pub fn images_to_pdf(inputs: &[PathBuf], output: &Path) -> Result<()> {
+    images_to_pdf_with_layout(inputs, output, ImagePdfLayout::default())
+}
+
+pub fn images_to_pdf_with_layout(
+    inputs: &[PathBuf],
+    output: &Path,
+    layout: ImagePdfLayout,
+) -> Result<()> {
     if inputs.is_empty() {
         return Err(OmniError::InvalidInput(
             "At least one input image is required".to_string(),
@@ -21,7 +29,7 @@ pub fn images_to_pdf(inputs: &[PathBuf], output: &Path) -> Result<()> {
         });
     }
 
-    let pdf_bytes = write_image_pdf(&pages)?;
+    let pdf_bytes = write_image_pdf_with_layout(&pages, layout)?;
     std::fs::write(output, pdf_bytes)?;
     Ok(())
 }

@@ -9,6 +9,40 @@ pub struct PdfImagePage {
     pub rgb_bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum PageSize {
+    Auto,
+    A4,
+    Letter,
+}
+
+impl PageSize {
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "a4" => Self::A4,
+            "letter" => Self::Letter,
+            _ => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ImagePdfLayout {
+    pub page_size: PageSize,
+    pub landscape: bool,
+    pub margin_pt: f32,
+}
+
+impl Default for ImagePdfLayout {
+    fn default() -> Self {
+        Self {
+            page_size: PageSize::Auto,
+            landscape: false,
+            margin_pt: 0.0,
+        }
+    }
+}
+
 fn escape_pdf_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -25,6 +59,13 @@ fn escape_pdf_text(text: &str) -> String {
 
 /* Builds a valid PDF 1.4 document where each page contains one fitted RGB image. */
 pub fn write_image_pdf(pages: &[PdfImagePage]) -> Result<Vec<u8>> {
+    write_image_pdf_with_layout(pages, ImagePdfLayout::default())
+}
+
+pub fn write_image_pdf_with_layout(
+    pages: &[PdfImagePage],
+    layout: ImagePdfLayout,
+) -> Result<Vec<u8>> {
     let mut pdf = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
 
@@ -65,12 +106,29 @@ pub fn write_image_pdf(pages: &[PdfImagePage]) -> Result<Vec<u8>> {
         let img_id = page_id + 1;
         let content_id = page_id + 2;
 
-        /* Fit image onto an A4-like or natural point size (72 DPI). */
-        let w_pt = page.width_px as f32;
-        let h_pt = page.height_px as f32;
+        /* Compute page box and centered fitted image placement. */
+        let img_w = page.width_px as f32;
+        let img_h = page.height_px as f32;
+        let (mut page_w, mut page_h) = match layout.page_size {
+            PageSize::Auto => (img_w, img_h),
+            PageSize::A4 => (595.28, 841.89),
+            PageSize::Letter => (612.0, 792.0),
+        };
+        if layout.landscape && page_w < page_h {
+            std::mem::swap(&mut page_w, &mut page_h);
+        }
+
+        let margin = layout.margin_pt.max(0.0);
+        let avail_w = (page_w - 2.0 * margin).max(1.0);
+        let avail_h = (page_h - 2.0 * margin).max(1.0);
+        let scale = (avail_w / img_w).min(avail_h / img_h);
+        let draw_w = img_w * scale;
+        let draw_h = img_h * scale;
+        let offset_x = (page_w - draw_w) * 0.5;
+        let offset_y = (page_h - draw_h) * 0.5;
 
         let page_dict = format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt:.2} {h_pt:.2}] \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] \
              /Resources << /XObject << /Im0 {img_id} 0 R >> >> \
              /Contents {content_id} 0 R >>"
         );
@@ -93,7 +151,7 @@ pub fn write_image_pdf(pages: &[PdfImagePage]) -> Result<Vec<u8>> {
         img_obj.extend_from_slice(b"\nendstream");
         push_obj(&mut pdf, &mut offsets, img_id, &img_obj);
 
-        let stream = format!("q\n{w_pt:.2} 0 0 {h_pt:.2} 0 0 cm\n/Im0 Do\nQ\n");
+        let stream = format!("q\n{draw_w:.2} 0 0 {draw_h:.2} {offset_x:.2} {offset_y:.2} cm\n/Im0 Do\nQ\n");
         let content_obj = format!(
             "<< /Length {} >>\nstream\n{}endstream",
             stream.len(),
