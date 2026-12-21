@@ -1,5 +1,8 @@
 use clap::{Parser, Subcommand};
-use omni_core::data_tools::{csv_to_json, file_to_data_uri, json_to_csv};
+use omni_core::archive_tools::{batch_rename, compute_file_checksums, zip_create, zip_extract};
+use omni_core::data_tools::{
+    csv_to_json, file_to_data_uri, generate_qr_svg, json_to_csv, markdown_to_html,
+};
 use omni_core::doc_editor::docx_find_replace;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::{convert_image, images_to_pdf_with_layout};
@@ -7,13 +10,16 @@ use omni_core::image_tools::{
     image_to_ico, image_to_svg_code, transform_image, IcoOptions, ImageTransformOptions,
     ResizeQuality, SvgMode, SvgOptions,
 };
-use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
+use omni_core::media::{
+    video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
+};
 use omni_core::native::{analyze_file, recover_jpeg_bytes};
 use omni_core::pdf_editor::{
     pdf_delete_pages, pdf_reorder_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
 };
 use omni_core::pdf_tools::{
-    merge_pdfs, parse_page_ranges, pdf_info, rotate_pdf, split_pdf, SplitMode,
+    merge_pdfs, parse_page_ranges, pdf_compress, pdf_extract_images, pdf_extract_text, pdf_info,
+    rotate_pdf, split_pdf, SplitMode,
 };
 use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::sysinfo_probe::collect_hardware_info;
@@ -176,6 +182,111 @@ enum Commands {
         replace: String,
         #[arg(long, default_value_t = true)]
         backup: bool,
+    },
+
+    /* Extract readable text from a PDF to a .txt file. */
+    Pdf2txt {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+
+    /* Extract embedded JPEG images from a PDF into a directory. */
+    PdfExtractImages {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        out_dir: PathBuf,
+    },
+
+    /* Compress and optimize a PDF file safely. */
+    PdfCompress {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
+    },
+
+    /* Convert or compress video with optional GPU hardware acceleration (auto/nvenc/amf/qsv/libx264). */
+    Vid2vid {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value = "auto")]
+        encoder: String,
+        #[arg(long, default_value_t = 23)]
+        crf: u8,
+        #[arg(long)]
+        width: Option<u32>,
+    },
+
+    /* Convert a video clip into a palette-optimized animated GIF. */
+    Vid2gif {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 12)]
+        fps: u32,
+        #[arg(long, default_value_t = 480)]
+        width: u32,
+    },
+
+    /* Compute C++20 SHA-256 and CRC32 checksums for a file. */
+    Checksum {
+        input: PathBuf,
+    },
+
+    /* Pack files into a ZIP archive. */
+    Zip {
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+    },
+
+    /* Extract a ZIP archive into a directory. */
+    Unzip {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        out_dir: PathBuf,
+    },
+
+    /* Bulk-rename files in a directory with prefix, sequential number, and suffix. */
+    BatchRename {
+        #[arg(short, long)]
+        dir: PathBuf,
+        #[arg(long, default_value = "file_")]
+        prefix: String,
+        #[arg(long, default_value = "")]
+        suffix: String,
+        #[arg(long, default_value_t = 1)]
+        start: usize,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
+
+    /* Convert a Markdown file to standalone styled HTML. */
+    Md2html {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value = "Document")]
+        title: String,
+    },
+
+    /* Generate an SVG QR code for text or a URL. */
+    Qr {
+        #[arg(short, long)]
+        text: String,
+        #[arg(short, long)]
+        output: PathBuf,
     },
 
     /* Convert an image between formats (e.g. png -> jpg, webp -> png). */
@@ -463,6 +574,91 @@ fn main() {
                 "Replaced {count} occurrence(s) and safely saved {}",
                 output.display()
             );
+        }),
+        Commands::Pdf2txt { input, output } => pdf_extract_text(&input, &output).map(|_| {
+            println!("Extracted text to {}", output.display());
+        }),
+        Commands::PdfExtractImages { input, out_dir } => {
+            pdf_extract_images(&input, &out_dir).map(|imgs| {
+                println!("Extracted {} image(s) to {}", imgs.len(), out_dir.display());
+            })
+        }
+        Commands::PdfCompress {
+            input,
+            output,
+            backup,
+        } => pdf_compress(&input, &output, backup).map(|(before, after)| {
+            println!(
+                "Compressed PDF: {before} -> {after} bytes ({})",
+                output.display()
+            );
+        }),
+        Commands::Vid2vid {
+            input,
+            output,
+            encoder,
+            crf,
+            width,
+        } => video_to_video(
+            &input,
+            &output,
+            &VideoOptions {
+                encoder,
+                crf,
+                scale_width: width,
+            },
+        )
+        .map(|_| {
+            println!("Converted video: {}", output.display());
+        }),
+        Commands::Vid2gif {
+            input,
+            output,
+            fps,
+            width,
+        } => video_to_gif(&input, &output, fps, width).map(|_| {
+            println!("Created GIF: {}", output.display());
+        }),
+        Commands::Checksum { input } => compute_file_checksums(&input).map(|sums| {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&sums).unwrap_or_default()
+            );
+        }),
+        Commands::Zip { output, inputs } => zip_create(&inputs, &output).map(|_| {
+            println!("Created ZIP archive: {}", output.display());
+        }),
+        Commands::Unzip { input, out_dir } => zip_extract(&input, &out_dir).map(|files| {
+            println!("Extracted {} file(s) to {}", files.len(), out_dir.display());
+        }),
+        Commands::BatchRename {
+            dir,
+            prefix,
+            suffix,
+            start,
+            dry_run,
+        } => batch_rename(&dir, &prefix, &suffix, start, dry_run).map(|plan| {
+            println!(
+                "{} {} file(s)",
+                if dry_run { "Would rename" } else { "Renamed" },
+                plan.len()
+            );
+        }),
+        Commands::Md2html {
+            input,
+            output,
+            title,
+        } => std::fs::read_to_string(&input)
+            .map_err(omni_core::OmniError::Io)
+            .and_then(|md| {
+                std::fs::write(&output, markdown_to_html(&md, &title))?;
+                println!("Saved HTML: {}", output.display());
+                Ok(())
+            }),
+        Commands::Qr { text, output } => generate_qr_svg(&text).and_then(|svg| {
+            std::fs::write(&output, svg)?;
+            println!("Saved QR SVG: {}", output.display());
+            Ok(())
         }),
         Commands::ImgConvert { input, output } => convert_image(&input, &output).map(|_| {
             println!("Converted image: {}", output.display());

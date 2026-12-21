@@ -1,3 +1,4 @@
+pub mod archive_tools;
 pub mod data_tools;
 pub mod doc_editor;
 pub mod doc_pdf;

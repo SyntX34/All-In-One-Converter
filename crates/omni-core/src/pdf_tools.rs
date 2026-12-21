@@ -291,6 +291,69 @@ pub fn rotate_pdf(
     Ok(())
 }
 
+/* Extracts all readable text from a PDF document. */
+pub fn pdf_extract_text(input: &Path, output: &Path) -> Result<String> {
+    let doc = Document::load(input)
+        .map_err(|e| OmniError::InvalidInput(format!("Failed to load PDF: {e}")))?;
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let text = doc
+        .extract_text(&pages)
+        .map_err(|e| OmniError::InvalidInput(format!("Failed to extract text: {e}")))?;
+    crate::pdf_editor::safe_write_bytes(output, text.as_bytes(), false)?;
+    Ok(text)
+}
+
+/* Extracts embedded JPEG (DCTDecode) images from a PDF into an output folder. */
+pub fn pdf_extract_images(input: &Path, output_dir: &Path) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(output_dir)?;
+    let doc = Document::load(input)
+        .map_err(|e| OmniError::InvalidInput(format!("Failed to load PDF: {e}")))?;
+
+    let mut extracted = Vec::new();
+    let mut idx = 1usize;
+
+    for object in doc.objects.values() {
+        if let Ok(stream) = object.as_stream() {
+            let is_image = stream
+                .dict
+                .get(b"Subtype")
+                .ok()
+                .and_then(|o| o.as_name_str().ok())
+                .map(|s| s == "Image")
+                .unwrap_or(false);
+            if !is_image {
+                continue;
+            }
+            let filter = stream
+                .dict
+                .get(b"Filter")
+                .ok()
+                .and_then(|o| o.as_name_str().ok())
+                .unwrap_or("");
+            if filter == "DCTDecode" {
+                let path = output_dir.join(format!("image_{idx:03}.jpg"));
+                std::fs::write(&path, &stream.content)?;
+                extracted.push(path);
+                idx += 1;
+            }
+        }
+    }
+
+    Ok(extracted)
+}
+
+/* Prunes unused objects and re-compresses streams to reduce PDF size safely. */
+pub fn pdf_compress(input: &Path, output: &Path, create_backup: bool) -> Result<(u64, u64)> {
+    let before = std::fs::metadata(input)?.len();
+    let mut doc = Document::load(input)
+        .map_err(|e| OmniError::InvalidInput(format!("Failed to load PDF: {e}")))?;
+    doc.prune_objects();
+    doc.compress();
+    crate::pdf_editor::safe_save_pdf(&mut doc, output, create_backup)?;
+    let after = std::fs::metadata(output)?.len();
+    Ok((before, after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

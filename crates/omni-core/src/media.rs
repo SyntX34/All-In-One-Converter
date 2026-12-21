@@ -131,3 +131,92 @@ pub fn video_to_audio(input: &Path, output: &Path, opts: &AudioOptions) -> Resul
 
     Ok(final_output)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoOptions {
+    pub encoder: String,
+    pub crf: u8,
+    pub scale_width: Option<u32>,
+}
+
+impl Default for VideoOptions {
+    fn default() -> Self {
+        Self {
+            encoder: "auto".to_string(),
+            crf: 23,
+            scale_width: None,
+        }
+    }
+}
+
+/* Picks a hardware H.264 encoder when available, falling back to libx264. */
+pub fn detect_video_encoder() -> &'static str {
+    let hw = crate::sysinfo_probe::collect_hardware_info();
+    let joined = hw.gpus.join(" ").to_ascii_lowercase();
+    if joined.contains("nvidia") {
+        "h264_nvenc"
+    } else if joined.contains("amd") || joined.contains("radeon") {
+        "h264_amf"
+    } else if joined.contains("intel") {
+        "h264_qsv"
+    } else {
+        "libx264"
+    }
+}
+
+/* Converts or compresses a video file using FFmpeg with optional GPU acceleration. */
+pub fn video_to_video(input: &Path, output: &Path, opts: &VideoOptions) -> Result<()> {
+    let enc = if opts.encoder.trim().is_empty() || opts.encoder.eq_ignore_ascii_case("auto") {
+        detect_video_encoder()
+    } else {
+        opts.encoder.as_str()
+    };
+
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-i"]).arg(input).args(["-c:v", enc]);
+
+    if enc == "libx264" || enc == "libx265" {
+        cmd.args(["-crf", &opts.crf.clamp(14, 40).to_string()]);
+    }
+    if let Some(w) = opts.scale_width {
+        cmd.args(["-vf", &format!("scale={w}:-2")]);
+    }
+
+    cmd.args(["-c:a", "aac", "-b:a", "192k"]).arg(output);
+
+    let result = cmd.output().map_err(|e| {
+        OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}"))
+    })?;
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        return Err(OmniError::ExternalTool(format!("ffmpeg error: {stderr}")));
+    }
+    Ok(())
+}
+
+/* Converts a video clip into a high-quality palette-optimized animated GIF. */
+pub fn video_to_gif(input: &Path, output: &Path, fps: u32, width: u32) -> Result<()> {
+    let vf = format!(
+        "fps={},scale={}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+        fps.clamp(5, 30),
+        width.clamp(120, 1280)
+    );
+    let result = Command::new("ffmpeg")
+        .args(["-y", "-i"])
+        .arg(input)
+        .args(["-vf", &vf, "-loop", "0"])
+        .arg(output)
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}")))?;
+
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        return Err(OmniError::ExternalTool(format!("ffmpeg GIF error: {stderr}")));
+    }
+    Ok(())
+}
+
+/* Converts between audio formats (MP3, WAV, FLAC, OGG, OPUS, AAC, M4A). */
+pub fn audio_convert(input: &Path, output: &Path, opts: &AudioOptions) -> Result<PathBuf> {
+    video_to_audio(input, output, opts)
+}

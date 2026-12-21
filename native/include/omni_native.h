@@ -64,6 +64,12 @@ int omni_build_ico(
 /* Frees a buffer allocated by C++20 omni_* functions. */
 void omni_free_buffer(uint8_t* ptr);
 
+/* Computes IEEE 802.3 CRC32 checksum in C++20. */
+uint32_t omni_crc32(const uint8_t* data, size_t len);
+
+/* Computes FIPS 180-4 SHA-256 hex digest (64 hex chars + NUL) in C++20. */
+int omni_sha256_hex(const uint8_t* data, size_t len, char out_hex[65]);
+
 #ifdef __cplusplus
 }
 #endif

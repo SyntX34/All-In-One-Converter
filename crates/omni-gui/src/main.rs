@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use omni_core::archive_tools::{compute_file_checksums, zip_create, zip_extract};
+use omni_core::data_tools::generate_qr_svg;
 use omni_core::doc_editor::docx_find_replace;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::images_to_pdf_with_layout;
@@ -26,6 +28,7 @@ enum Tab {
     ImageTools,
     Documents,
     VideoToAudio,
+    Utilities,
     Inspector,
     Hardware,
     Settings,
@@ -70,6 +73,10 @@ struct OmniGuiApp {
 
     /* C++20 Inspector */
     inspect_output: String,
+
+    /* Utilities (Checksum, QR, ZIP) */
+    checksum_output: String,
+    qr_text: String,
 
     /* PDF & DOCX Safe Editor */
     edit_pdf_path: Option<PathBuf>,
@@ -119,6 +126,8 @@ impl OmniGuiApp {
             aud_bitrate,
             aud_encoder: "auto".to_string(),
             inspect_output: String::new(),
+            checksum_output: String::new(),
+            qr_text: "https://github.com/SyntX34/All-In-One-Converter".to_string(),
             edit_pdf_path: None,
             edit_pdf_title: String::new(),
             edit_pdf_author: "SyntX34".to_string(),
@@ -164,6 +173,7 @@ impl eframe::App for OmniGuiApp {
                     (Tab::ImageTools, "ICO & SVG Tools"),
                     (Tab::Documents, "DOCX / TXT -> PDF"),
                     (Tab::VideoToAudio, "Video -> Audio"),
+                    (Tab::Utilities, "ZIP, Hash & QR"),
                     (Tab::Inspector, "C++20 Inspector"),
                     (Tab::Hardware, "Hardware Info"),
                     (Tab::Settings, "Settings"),
@@ -193,6 +203,7 @@ impl eframe::App for OmniGuiApp {
                 Tab::ImageTools => self.ui_image_tools(ui),
                 Tab::Documents => self.ui_documents(ui),
                 Tab::VideoToAudio => self.ui_video_to_audio(ui),
+                Tab::Utilities => self.ui_utilities(ui),
                 Tab::Inspector => self.ui_inspector(ui),
                 Tab::Hardware => self.ui_hardware(ui),
                 Tab::Settings => self.ui_settings(ctx, ui),
@@ -691,6 +702,88 @@ impl OmniGuiApp {
                 }
             }
         }
+    }
+
+    fn ui_utilities(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Archive, C++20 Checksums & QR Generator");
+        ui.add_space(6.0);
+
+        ui.group(|ui| {
+            ui.label("C++20 File Checksums (SHA-256 & CRC32)");
+            if ui.button("Select File to Hash...").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    match compute_file_checksums(&p) {
+                        Ok(s) => {
+                            self.checksum_output =
+                                serde_json::to_string_pretty(&s).unwrap_or_default();
+                            self.status = format!("Hashed {}", p.display());
+                        }
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+            if !self.checksum_output.is_empty() {
+                ui.code(&self.checksum_output);
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.label("ZIP Archive Pack & Extract");
+            ui.horizontal(|ui| {
+                if ui.button("Pack Files to ZIP...").clicked() {
+                    if let (Some(files), Some(out)) = (
+                        rfd::FileDialog::new().pick_files(),
+                        rfd::FileDialog::new()
+                            .set_file_name("archive.zip")
+                            .add_filter("ZIP", &["zip"])
+                            .save_file(),
+                    ) {
+                        match zip_create(&files, &out) {
+                            Ok(_) => self.status = format!("Created ZIP: {}", out.display()),
+                            Err(e) => self.status = format!("Error: {e}"),
+                        }
+                    }
+                }
+                if ui.button("Extract ZIP to Folder...").clicked() {
+                    if let (Some(zip_file), Some(dir)) = (
+                        rfd::FileDialog::new()
+                            .add_filter("ZIP", &["zip"])
+                            .pick_file(),
+                        rfd::FileDialog::new().pick_folder(),
+                    ) {
+                        match zip_extract(&zip_file, &dir) {
+                            Ok(f) => {
+                                self.status =
+                                    format!("Extracted {} file(s) to {}", f.len(), dir.display());
+                            }
+                            Err(e) => self.status = format!("Error: {e}"),
+                        }
+                    }
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.label("QR Code Generator (SVG)");
+            ui.text_edit_singleline(&mut self.qr_text);
+            if ui.button("Generate & Save QR SVG...").clicked() {
+                if let Some(out) = rfd::FileDialog::new()
+                    .set_file_name("qrcode.svg")
+                    .add_filter("SVG", &["svg"])
+                    .save_file()
+                {
+                    match generate_qr_svg(&self.qr_text).and_then(|svg| {
+                        std::fs::write(&out, svg)?;
+                        Ok(())
+                    }) {
+                        Ok(_) => self.status = format!("Saved QR code: {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+        });
     }
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {

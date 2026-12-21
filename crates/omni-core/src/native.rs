@@ -52,6 +52,8 @@ extern "C" {
         out_len: *mut usize,
     ) -> i32;
     fn omni_free_buffer(ptr: *mut u8);
+    fn omni_crc32(data: *const u8, len: usize) -> u32;
+    fn omni_sha256_hex(data: *const u8, len: usize, out_hex: *mut c_char) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,6 +192,21 @@ pub fn build_ico_native(frames: &[(u32, Vec<u8>)]) -> Result<Vec<u8>> {
         )));
     }
     Ok(unsafe { take_native_buffer(ptr, len) })
+}
+
+pub fn crc32_native(data: &[u8]) -> u32 {
+    unsafe { omni_crc32(data.as_ptr(), data.len()) }
+}
+
+pub fn sha256_hex_native(data: &[u8]) -> Result<String> {
+    let mut hex_buf = [0 as c_char; 65];
+    let rc = unsafe { omni_sha256_hex(data.as_ptr(), data.len(), hex_buf.as_mut_ptr()) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!(
+            "omni_sha256_hex failed with code {rc}"
+        )));
+    }
+    Ok(c_char_array_to_string(&hex_buf))
 }
 
 #[cfg(test)]

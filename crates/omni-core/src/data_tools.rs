@@ -100,6 +100,59 @@ pub fn csv_to_json(csv_str: &str) -> Result<String> {
         .map_err(|e| OmniError::InvalidInput(format!("JSON serialization error: {e}")))
 }
 
+/* Formats or minifies a JSON string. */
+pub fn json_format(json_str: &str, minify: bool) -> Result<String> {
+    let val: Value = serde_json::from_str(json_str)
+        .map_err(|e| OmniError::InvalidInput(format!("Invalid JSON: {e}")))?;
+    if minify {
+        serde_json::to_string(&val)
+    } else {
+        serde_json::to_string_pretty(&val)
+    }
+    .map_err(|e| OmniError::InvalidInput(format!("JSON format error: {e}")))
+}
+
+/* Converts Markdown text into a clean standalone styled HTML document. */
+pub fn markdown_to_html(md: &str, title: &str) -> String {
+    let mut body = String::new();
+    for line in md.lines() {
+        let t = line.trim();
+        if let Some(h) = t.strip_prefix("### ") {
+            body.push_str(&format!("<h3>{h}</h3>\n"));
+        } else if let Some(h) = t.strip_prefix("## ") {
+            body.push_str(&format!("<h2>{h}</h2>\n"));
+        } else if let Some(h) = t.strip_prefix("# ") {
+            body.push_str(&format!("<h1>{h}</h1>\n"));
+        } else if let Some(li) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            body.push_str(&format!("<li>{li}</li>\n"));
+        } else if t.is_empty() {
+            body.push_str("<br/>\n");
+        } else {
+            body.push_str(&format!("<p>{t}</p>\n"));
+        }
+    }
+
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\"/>\n\
+         <title>{title}</title>\n\
+         <style>body{{font-family:system-ui,sans-serif;max-width:820px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1f2328;}}h1,h2,h3{{margin-top:1.5rem;}}</style>\n\
+         </head>\n<body>\n{body}</body>\n</html>\n"
+    )
+}
+
+/* Generates a scannable SVG QR code for any text or URL. */
+pub fn generate_qr_svg(content: &str) -> Result<String> {
+    let code = qrcode::QrCode::new(content.as_bytes())
+        .map_err(|e| OmniError::InvalidInput(format!("QR generation failed: {e}")))?;
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(256, 256)
+        .dark_color(qrcode::render::svg::Color("#111111"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    Ok(svg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
