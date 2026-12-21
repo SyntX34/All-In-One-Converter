@@ -142,41 +142,40 @@ pub struct VideoOptions {
 impl Default for VideoOptions {
     fn default() -> Self {
         Self {
-            encoder: "auto".to_string(),
+            encoder: "cpu".to_string(),
             crf: 23,
             scale_width: None,
         }
     }
 }
 
-/* Picks a hardware H.264 encoder when available, falling back to libx264. */
-pub fn detect_video_encoder() -> &'static str {
+/* Detects an optional hardware H.264 encoder, returning None when no supported GPU is present. */
+pub fn detect_optional_gpu_encoder() -> Option<&'static str> {
     let hw = crate::sysinfo_probe::collect_hardware_info();
     let joined = hw.gpus.join(" ").to_ascii_lowercase();
     if joined.contains("nvidia") {
-        "h264_nvenc"
+        Some("h264_nvenc")
     } else if joined.contains("amd") || joined.contains("radeon") {
-        "h264_amf"
+        Some("h264_amf")
     } else if joined.contains("intel") {
-        "h264_qsv"
+        Some("h264_qsv")
     } else {
-        "libx264"
+        None
     }
 }
 
-/* Converts or compresses a video file using FFmpeg with optional GPU acceleration. */
-pub fn video_to_video(input: &Path, output: &Path, opts: &VideoOptions) -> Result<()> {
-    let enc = if opts.encoder.trim().is_empty() || opts.encoder.eq_ignore_ascii_case("auto") {
-        detect_video_encoder()
-    } else {
-        opts.encoder.as_str()
-    };
+fn run_ffmpeg_video(input: &Path, output: &Path, encoder: &str, opts: &VideoOptions) -> Result<()> {
+    /* Cap CPU threads to avoid saturating the user's machine on low-end systems. */
+    let hw = crate::sysinfo_probe::collect_hardware_info();
+    let safe_threads = (hw.logical_cores.saturating_sub(1)).max(1);
 
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-y", "-i"]).arg(input).args(["-c:v", enc]);
+    cmd.args(["-y", "-i"])
+        .arg(input)
+        .args(["-c:v", encoder, "-threads", &safe_threads.to_string()]);
 
-    if enc == "libx264" || enc == "libx265" {
-        cmd.args(["-crf", &opts.crf.clamp(14, 40).to_string()]);
+    if encoder == "libx264" || encoder == "libx265" {
+        cmd.args(["-preset", "medium", "-crf", &opts.crf.clamp(14, 40).to_string()]);
     }
     if let Some(w) = opts.scale_width {
         cmd.args(["-vf", &format!("scale={w}:-2")]);
@@ -184,14 +183,33 @@ pub fn video_to_video(input: &Path, output: &Path, opts: &VideoOptions) -> Resul
 
     cmd.args(["-c:a", "aac", "-b:a", "192k"]).arg(output);
 
-    let result = cmd.output().map_err(|e| {
-        OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}"))
-    })?;
+    let result = cmd
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}")))?;
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         return Err(OmniError::ExternalTool(format!("ffmpeg error: {stderr}")));
     }
     Ok(())
+}
+
+/* Converts or compresses video safely: CPU-first (libx264) with automatic fallback if GPU fails. */
+pub fn video_to_video(input: &Path, output: &Path, opts: &VideoOptions) -> Result<()> {
+    let req = opts.encoder.trim().to_ascii_lowercase();
+    let chosen: &str = match req.as_str() {
+        "" | "cpu" | "auto" | "libx264" => "libx264",
+        "gpu" => detect_optional_gpu_encoder().unwrap_or("libx264"),
+        _ => opts.encoder.as_str(),
+    };
+
+    match run_ffmpeg_video(input, output, chosen, opts) {
+        Ok(()) => Ok(()),
+        Err(_) if chosen != "libx264" => {
+            /* Graceful fallback to stable CPU software encoding if GPU encoder fails. */
+            run_ffmpeg_video(input, output, "libx264", opts)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /* Converts a video clip into a high-quality palette-optimized animated GIF. */
