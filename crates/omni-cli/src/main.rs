@@ -23,7 +23,24 @@ use omni_core::pdf_tools::{
 };
 use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::sysinfo_probe::collect_hardware_info;
+use std::io::Write;
 use std::path::PathBuf;
+use std::time::Instant;
+
+/* Renders a clean progress bar on stderr so stdout remains clean for piping. */
+fn render_progress(percent: u8, label: &str, elapsed_ms: u128) {
+    let filled = ((percent as usize) * 24) / 100;
+    let empty = 24usize.saturating_sub(filled);
+    let bar = format!("{}{}", "#".repeat(filled), "-".repeat(empty));
+    let _ = write!(
+        std::io::stderr(),
+        "\r[{bar}] {percent:3}% | {label} ({elapsed_ms} ms)"
+    );
+    let _ = std::io::stderr().flush();
+    if percent >= 100 {
+        let _ = writeln!(std::io::stderr());
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -401,6 +418,8 @@ enum Commands {
 
 fn main() {
     let cli = Cli::parse();
+    let started = Instant::now();
+    render_progress(15, "Running task...", 0);
 
     let result = match cli.command {
         Commands::Sysinfo => {
@@ -780,7 +799,10 @@ fn main() {
     };
 
     if let Err(err) = result {
+        let _ = writeln!(std::io::stderr());
         eprintln!("Error: {err}");
         std::process::exit(1);
+    } else {
+        render_progress(100, "Done", started.elapsed().as_millis());
     }
 }

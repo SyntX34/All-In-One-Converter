@@ -20,6 +20,23 @@ use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::settings::{apply_autostart, load_settings, save_settings, AppSettings, AppTheme};
 use omni_core::sysinfo_probe::{collect_hardware_info, HardwareInfo};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+struct ProgressState {
+    running: bool,
+    fraction: f32,
+    message: String,
+}
+
+impl Default for ProgressState {
+    fn default() -> Self {
+        Self {
+            running: false,
+            fraction: 0.0,
+            message: "Ready — OmniConvert v0.2.0 by SyntX34".to_string(),
+        }
+    }
+}
 
 const ACCENT: Color32 = Color32::from_rgb(59, 130, 246);
 const ACCENT_HOVER: Color32 = Color32::from_rgb(37, 99, 235);
@@ -43,6 +60,7 @@ struct OmniGuiApp {
     settings: AppSettings,
     hw: HardwareInfo,
     status: String,
+    progress: Arc<Mutex<ProgressState>>,
 
     img_inputs: Vec<PathBuf>,
     pdf_page_size: String,
@@ -68,7 +86,6 @@ struct OmniGuiApp {
     vid_input: Option<PathBuf>,
     aud_format: String,
     aud_bitrate: String,
-    aud_encoder: String,
 
     inspect_output: String,
     checksum_output: String,
@@ -99,6 +116,7 @@ impl OmniGuiApp {
             settings,
             hw: collect_hardware_info(),
             status: "Ready — OmniConvert v0.2.0 by SyntX34".to_string(),
+            progress: Arc::new(Mutex::new(ProgressState::default())),
             img_inputs: Vec::new(),
             pdf_page_size,
             pdf_landscape: false,
@@ -119,7 +137,6 @@ impl OmniGuiApp {
             vid_input: None,
             aud_format,
             aud_bitrate,
-            aud_encoder: "auto".to_string(),
             inspect_output: String::new(),
             checksum_output: String::new(),
             qr_text: "https://github.com/SyntX34/All-In-One-Converter".to_string(),
@@ -196,9 +213,9 @@ fn configure_style(ctx: &egui::Context, theme: AppTheme) {
 
 fn card_frame(theme: AppTheme) -> egui::Frame {
     let (fill, stroke) = match theme {
-        AppTheme::Light => (Color32::WHITE, Stroke::new(1.0, Color32::from_rgb(220, 225, 232))),
-        AppTheme::Dark => (Color32::from_rgb(24, 27, 35), Stroke::new(1.0, Color32::from_rgb(44, 50, 64))),
-        AppTheme::Midnight => (Color32::from_rgb(16, 22, 38), Stroke::new(1.0, Color32::from_rgb(35, 48, 76))),
+        AppTheme::Light => (Color32::WHITE, Stroke::new(1.0_f32, Color32::from_rgb(220, 225, 232))),
+        AppTheme::Dark => (Color32::from_rgb(24, 27, 35), Stroke::new(1.0_f32, Color32::from_rgb(44, 50, 64))),
+        AppTheme::Midnight => (Color32::from_rgb(16, 22, 38), Stroke::new(1.0_f32, Color32::from_rgb(35, 48, 76))),
     };
     egui::Frame::new()
         .fill(fill)
@@ -279,11 +296,30 @@ impl eframe::App for OmniGuiApp {
                 }
             });
 
+        let (is_running, prog_frac, prog_msg) = {
+            let p = self.progress.lock().unwrap();
+            (p.running, p.fraction, p.message.clone())
+        };
+        if is_running {
+            ctx.request_repaint();
+        }
+
         egui::TopBottomPanel::bottom("status_bar")
-            .exact_height(34.0)
+            .exact_height(40.0)
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new(&self.status).size(13.0));
+                    if is_running {
+                        ui.spinner();
+                        ui.add(
+                            egui::ProgressBar::new(prog_frac)
+                                .desired_width(180.0)
+                                .show_percentage()
+                                .animate(true),
+                        );
+                        ui.label(RichText::new(&prog_msg).size(13.0));
+                    } else {
+                        ui.label(RichText::new(&self.status).size(13.0));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new("Apache-2.0 • Copyright SyntX34")
@@ -386,10 +422,25 @@ impl OmniGuiApp {
                         landscape: self.pdf_landscape,
                         margin_pt: self.pdf_margin,
                     };
-                    match images_to_pdf_with_layout(&self.img_inputs, &out, layout) {
-                        Ok(_) => self.status = format!("Saved PDF to {}", out.display()),
-                        Err(e) => self.status = format!("Error: {e}"),
+                    let inputs = self.img_inputs.clone();
+                    let prog = self.progress.clone();
+                    if let Ok(mut p) = prog.lock() {
+                        p.running = true;
+                        p.fraction = 0.25;
+                        p.message = format!("Converting {} image(s) to PDF...", inputs.len());
                     }
+                    std::thread::spawn(move || {
+                        let res = images_to_pdf_with_layout(&inputs, &out, layout);
+                        if let Ok(mut p) = prog.lock() {
+                            p.running = false;
+                            p.fraction = 1.0;
+                            p.message = match res {
+                                Ok(_) => format!("Saved PDF to {}", out.display()),
+                                Err(e) => format!("Error: {e}"),
+                            };
+                        }
+                    });
+                    self.status = "Conversion running in background...".into();
                 }
             }
         });
