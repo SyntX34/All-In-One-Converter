@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use eframe::egui::{Color32, CornerRadius, FontId, Margin, RichText, Stroke, TextStyle, Vec2};
 use omni_core::archive_tools::{compute_file_checksums, zip_create, zip_extract};
 use omni_core::data_tools::generate_qr_svg;
 use omni_core::doc_editor::docx_find_replace;
@@ -19,6 +20,9 @@ use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::settings::{apply_autostart, load_settings, save_settings, AppSettings, AppTheme};
 use omni_core::sysinfo_probe::{collect_hardware_info, HardwareInfo};
 use std::path::PathBuf;
+
+const ACCENT: Color32 = Color32::from_rgb(59, 130, 246);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(37, 99, 235);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -40,19 +44,16 @@ struct OmniGuiApp {
     hw: HardwareInfo,
     status: String,
 
-    /* Images -> PDF */
     img_inputs: Vec<PathBuf>,
     pdf_page_size: String,
     pdf_landscape: bool,
     pdf_margin: f32,
 
-    /* PDF Tools */
     pdf_merge_inputs: Vec<PathBuf>,
     pdf_split_input: Option<PathBuf>,
     pdf_split_mode: String,
     pdf_split_spec: String,
 
-    /* Image Tools (ICO & SVG) */
     ico_input: Option<PathBuf>,
     ico_sizes: String,
     ico_quality: String,
@@ -61,24 +62,18 @@ struct OmniGuiApp {
     svg_max_width: u32,
     svg_preview: String,
 
-    /* Documents */
     doc_input: Option<PathBuf>,
     doc_use_libreoffice: bool,
 
-    /* Video -> Audio */
     vid_input: Option<PathBuf>,
     aud_format: String,
     aud_bitrate: String,
     aud_encoder: String,
 
-    /* C++20 Inspector */
     inspect_output: String,
-
-    /* Utilities (Checksum, QR, ZIP) */
     checksum_output: String,
     qr_text: String,
 
-    /* PDF & DOCX Safe Editor */
     edit_pdf_path: Option<PathBuf>,
     edit_pdf_title: String,
     edit_pdf_author: String,
@@ -93,7 +88,7 @@ struct OmniGuiApp {
 impl OmniGuiApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = load_settings();
-        apply_theme(&cc.egui_ctx, settings.theme);
+        configure_style(&cc.egui_ctx, settings.theme);
 
         let pdf_page_size = settings.default_pdf_page_size.clone();
         let aud_format = settings.default_audio_format.clone();
@@ -103,7 +98,7 @@ impl OmniGuiApp {
             tab: Tab::ImagesToPdf,
             settings,
             hw: collect_hardware_info(),
-            status: "Ready — OmniConvert by SyntX34".to_string(),
+            status: "Ready — OmniConvert v0.2.0 by SyntX34".to_string(),
             img_inputs: Vec::new(),
             pdf_page_size,
             pdf_landscape: false,
@@ -141,33 +136,117 @@ impl OmniGuiApp {
     }
 }
 
-fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
-    match theme {
-        AppTheme::Light => ctx.set_visuals(egui::Visuals::light()),
-        AppTheme::Dark => ctx.set_visuals(egui::Visuals::dark()),
-        AppTheme::Midnight => {
-            let mut v = egui::Visuals::dark();
-            v.panel_fill = egui::Color32::from_rgb(12, 15, 24);
-            v.window_fill = egui::Color32::from_rgb(16, 20, 32);
-            v.selection.bg_fill = egui::Color32::from_rgb(56, 130, 246);
-            ctx.set_visuals(v);
+fn configure_style(ctx: &egui::Context, theme: AppTheme) {
+    let mut style = (*ctx.style()).clone();
+    style.text_styles = [
+        (TextStyle::Heading, FontId::proportional(24.0)),
+        (TextStyle::Name("Section".into()), FontId::proportional(17.0)),
+        (TextStyle::Body, FontId::proportional(15.0)),
+        (TextStyle::Monospace, FontId::monospace(13.5)),
+        (TextStyle::Button, FontId::proportional(14.5)),
+        (TextStyle::Small, FontId::proportional(12.5)),
+    ]
+    .into();
+
+    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
+    style.spacing.button_padding = Vec2::new(16.0, 9.0);
+    style.spacing.interact_size = Vec2::new(48.0, 34.0);
+    style.spacing.combo_width = 150.0;
+
+    let mut v = match theme {
+        AppTheme::Light => {
+            let mut l = egui::Visuals::light();
+            l.panel_fill = Color32::from_rgb(245, 247, 250);
+            l.window_fill = Color32::from_rgb(255, 255, 255);
+            l.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+            l
         }
-    }
+        AppTheme::Dark => {
+            let mut d = egui::Visuals::dark();
+            d.panel_fill = Color32::from_rgb(17, 19, 24);
+            d.window_fill = Color32::from_rgb(24, 27, 35);
+            d.extreme_bg_color = Color32::from_rgb(13, 15, 20);
+            d.widgets.inactive.bg_fill = Color32::from_rgb(33, 38, 49);
+            d.widgets.hovered.bg_fill = Color32::from_rgb(45, 52, 66);
+            d.widgets.active.bg_fill = ACCENT;
+            d
+        }
+        AppTheme::Midnight => {
+            let mut m = egui::Visuals::dark();
+            m.panel_fill = Color32::from_rgb(10, 14, 26);
+            m.window_fill = Color32::from_rgb(16, 22, 38);
+            m.extreme_bg_color = Color32::from_rgb(7, 10, 19);
+            m.widgets.inactive.bg_fill = Color32::from_rgb(25, 34, 56);
+            m.widgets.hovered.bg_fill = Color32::from_rgb(36, 48, 78);
+            m.widgets.active.bg_fill = ACCENT;
+            m
+        }
+    };
+
+    v.selection.bg_fill = ACCENT;
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    v.widgets.inactive.corner_radius = CornerRadius::same(8);
+    v.widgets.hovered.corner_radius = CornerRadius::same(8);
+    v.widgets.active.corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(10);
+
+    style.visuals = v;
+    ctx.set_style(style);
+}
+
+fn card_frame(theme: AppTheme) -> egui::Frame {
+    let (fill, stroke) = match theme {
+        AppTheme::Light => (Color32::WHITE, Stroke::new(1.0, Color32::from_rgb(220, 225, 232))),
+        AppTheme::Dark => (Color32::from_rgb(24, 27, 35), Stroke::new(1.0, Color32::from_rgb(44, 50, 64))),
+        AppTheme::Midnight => (Color32::from_rgb(16, 22, 38), Stroke::new(1.0, Color32::from_rgb(35, 48, 76))),
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(20))
+}
+
+fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
+        .fill(ACCENT)
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(160.0, 38.0));
+    ui.add(btn)
+}
+
+fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(label))
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(125.0, 36.0));
+    ui.add(btn)
 }
 
 impl eframe::App for OmniGuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let theme = self.settings.theme;
+
         egui::SidePanel::left("nav_panel")
             .resizable(false)
-            .min_width(180.0)
+            .exact_width(235.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(match theme {
+                        AppTheme::Light => Color32::from_rgb(236, 240, 246),
+                        AppTheme::Dark => Color32::from_rgb(13, 15, 20),
+                        AppTheme::Midnight => Color32::from_rgb(8, 11, 21),
+                    })
+                    .inner_margin(Margin::symmetric(14, 18)),
+            )
             .show(ctx, |ui| {
-                ui.add_space(8.0);
-                ui.heading("OmniConvert");
-                ui.small("by SyntX34 • C++20 + Rust");
+                ui.label(RichText::new("OmniConvert").size(22.0).strong());
+                ui.label(RichText::new("v0.2.0 • by SyntX34").size(12.5).weak());
+                ui.add_space(14.0);
                 ui.separator();
+                ui.add_space(8.0);
 
                 let nav = [
-                    (Tab::ImagesToPdf, "Images -> 1 PDF"),
+                    (Tab::ImagesToPdf, "Images  ->  1 PDF"),
                     (Tab::PdfTools, "PDF Split & Merge"),
                     (Tab::Editor, "PDF & Doc Editor"),
                     (Tab::ImageTools, "ICO & SVG Tools"),
@@ -180,131 +259,171 @@ impl eframe::App for OmniGuiApp {
                 ];
 
                 for (t, label) in nav {
-                    if ui.selectable_label(self.tab == t, label).clicked() {
+                    let selected = self.tab == t;
+                    let fill = if selected { ACCENT } else { Color32::TRANSPARENT };
+                    let text_color = if selected {
+                        Color32::WHITE
+                    } else if theme == AppTheme::Light {
+                        Color32::from_rgb(35, 42, 54)
+                    } else {
+                        Color32::from_rgb(205, 212, 224)
+                    };
+                    let btn = egui::Button::new(RichText::new(label).color(text_color).size(14.5))
+                        .fill(fill)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(Vec2::new(205.0, 36.0));
+                    if ui.add(btn).clicked() {
                         self.tab = t;
                     }
                 }
             });
 
-        egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(&self.status);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small("Apache-2.0 • Copyright SyntX34");
+        egui::TopBottomPanel::bottom("status_bar")
+            .exact_height(34.0)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new(&self.status).size(13.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("Apache-2.0 • Copyright SyntX34")
+                                .size(12.0)
+                                .weak(),
+                        );
+                    });
                 });
             });
-        });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-                Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
-                Tab::PdfTools => self.ui_pdf_tools(ui),
-                Tab::Editor => self.ui_editor(ui),
-                Tab::ImageTools => self.ui_image_tools(ui),
-                Tab::Documents => self.ui_documents(ui),
-                Tab::VideoToAudio => self.ui_video_to_audio(ui),
-                Tab::Utilities => self.ui_utilities(ui),
-                Tab::Inspector => self.ui_inspector(ui),
-                Tab::Hardware => self.ui_hardware(ui),
-                Tab::Settings => self.ui_settings(ctx, ui),
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(Margin::same(26)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.set_max_width(860.0);
+                    match self.tab {
+                        Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
+                        Tab::PdfTools => self.ui_pdf_tools(ui),
+                        Tab::Editor => self.ui_editor(ui),
+                        Tab::ImageTools => self.ui_image_tools(ui),
+                        Tab::Documents => self.ui_documents(ui),
+                        Tab::VideoToAudio => self.ui_video_to_audio(ui),
+                        Tab::Utilities => self.ui_utilities(ui),
+                        Tab::Inspector => self.ui_inspector(ui),
+                        Tab::Hardware => self.ui_hardware(ui),
+                        Tab::Settings => self.ui_settings(ctx, ui),
+                    }
+                });
             });
-        });
+
+        let _ = ACCENT_HOVER;
     }
 }
 
 impl OmniGuiApp {
     fn ui_images_to_pdf(&mut self, ui: &mut egui::Ui) {
         ui.heading("Multiple Images -> 1 PDF");
-        ui.label("Combine JPEG, PNG, WebP, BMP, or TIFF images into one configurable PDF.");
-        ui.add_space(8.0);
+        ui.label(RichText::new("Combine JPEG, PNG, WebP, BMP, or TIFF images into one configurable PDF.").weak());
+        ui.add_space(14.0);
 
-        ui.horizontal(|ui| {
-            if ui.button("Add Images...").clicked() {
-                if let Some(files) = rfd::FileDialog::new()
-                    .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
-                    .pick_files()
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if secondary_button(ui, "+ Add Images").clicked() {
+                    if let Some(files) = rfd::FileDialog::new()
+                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
+                        .pick_files()
+                    {
+                        self.img_inputs.extend(files);
+                    }
+                }
+                if secondary_button(ui, "Clear List").clicked() {
+                    self.img_inputs.clear();
+                }
+                ui.label(RichText::new(format!("{} image(s) queued", self.img_inputs.len())).strong());
+            });
+
+            if !self.img_inputs.is_empty() {
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(ui.visuals().extreme_bg_color)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        for p in &self.img_inputs {
+                            ui.label(RichText::new(p.display().to_string()).size(13.0));
+                        }
+                    });
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label("Page Size:");
+                egui::ComboBox::from_id_salt("pdf_ps")
+                    .selected_text(&self.pdf_page_size)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pdf_page_size, "auto".into(), "Auto");
+                        ui.selectable_value(&mut self.pdf_page_size, "a4".into(), "A4");
+                        ui.selectable_value(&mut self.pdf_page_size, "letter".into(), "Letter");
+                    });
+                ui.add_space(12.0);
+                ui.checkbox(&mut self.pdf_landscape, "Landscape");
+                ui.add_space(12.0);
+                ui.label("Margin (pt):");
+                ui.add(egui::DragValue::new(&mut self.pdf_margin).range(0.0..=144.0));
+            });
+
+            ui.add_space(14.0);
+            if primary_button(ui, "Convert to PDF").clicked() {
+                if self.img_inputs.is_empty() {
+                    self.status = "Select at least one image first.".into();
+                    return;
+                }
+                if let Some(out) = rfd::FileDialog::new()
+                    .set_file_name("converted.pdf")
+                    .add_filter("PDF", &["pdf"])
+                    .save_file()
                 {
-                    self.img_inputs.extend(files);
+                    let layout = ImagePdfLayout {
+                        page_size: PageSize::from_str_loose(&self.pdf_page_size),
+                        landscape: self.pdf_landscape,
+                        margin_pt: self.pdf_margin,
+                    };
+                    match images_to_pdf_with_layout(&self.img_inputs, &out, layout) {
+                        Ok(_) => self.status = format!("Saved PDF to {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
                 }
             }
-            if ui.button("Clear List").clicked() {
-                self.img_inputs.clear();
-            }
         });
-
-        ui.label(format!("Selected images: {}", self.img_inputs.len()));
-        for p in &self.img_inputs {
-            ui.small(p.display().to_string());
-        }
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Page Size:");
-            egui::ComboBox::from_id_salt("pdf_ps")
-                .selected_text(&self.pdf_page_size)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.pdf_page_size, "auto".into(), "auto");
-                    ui.selectable_value(&mut self.pdf_page_size, "a4".into(), "a4");
-                    ui.selectable_value(&mut self.pdf_page_size, "letter".into(), "letter");
-                });
-            ui.checkbox(&mut self.pdf_landscape, "Landscape");
-            ui.label("Margin (pt):");
-            ui.add(egui::DragValue::new(&mut self.pdf_margin).range(0.0..=144.0));
-        });
-
-        ui.add_space(8.0);
-        if ui.button("Convert to PDF...").clicked() {
-            if self.img_inputs.is_empty() {
-                self.status = "Select at least one image first.".into();
-                return;
-            }
-            if let Some(out) = rfd::FileDialog::new()
-                .set_file_name("converted.pdf")
-                .add_filter("PDF", &["pdf"])
-                .save_file()
-            {
-                let layout = ImagePdfLayout {
-                    page_size: PageSize::from_str_loose(&self.pdf_page_size),
-                    landscape: self.pdf_landscape,
-                    margin_pt: self.pdf_margin,
-                };
-                match images_to_pdf_with_layout(&self.img_inputs, &out, layout) {
-                    Ok(_) => self.status = format!("Saved PDF to {}", out.display()),
-                    Err(e) => self.status = format!("Error: {e}"),
-                }
-            }
-        }
     }
 
     fn ui_pdf_tools(&mut self, ui: &mut egui::Ui) {
         ui.heading("PDF Split & Merge");
-        ui.add_space(6.0);
+        ui.add_space(12.0);
 
-        ui.group(|ui| {
-            ui.label("Split 1 Multi-Page PDF -> Multiple PDFs");
-            if ui.button("Select Source PDF...").clicked() {
-                self.pdf_split_input = rfd::FileDialog::new()
-                    .add_filter("PDF", &["pdf"])
-                    .pick_file();
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Split 1 Multi-Page PDF -> Multiple PDFs").size(17.0).strong());
+            ui.add_space(6.0);
+            if secondary_button(ui, "Select Source PDF").clicked() {
+                self.pdf_split_input = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file();
             }
             if let Some(ref p) = self.pdf_split_input {
-                ui.small(format!("Source: {}", p.display()));
+                ui.label(RichText::new(format!("Source: {}", p.display())).weak());
             }
             ui.horizontal(|ui| {
                 ui.label("Mode:");
                 egui::ComboBox::from_id_salt("split_mode")
                     .selected_text(&self.pdf_split_mode)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.pdf_split_mode, "each".into(), "each");
-                        ui.selectable_value(&mut self.pdf_split_mode, "chunk".into(), "chunk");
-                        ui.selectable_value(&mut self.pdf_split_mode, "ranges".into(), "ranges");
+                        ui.selectable_value(&mut self.pdf_split_mode, "each".into(), "Every Page");
+                        ui.selectable_value(&mut self.pdf_split_mode, "chunk".into(), "Fixed Chunk");
+                        ui.selectable_value(&mut self.pdf_split_mode, "ranges".into(), "Custom Ranges");
                     });
                 if self.pdf_split_mode != "each" {
                     ui.label("Spec:");
                     ui.text_edit_singleline(&mut self.pdf_split_spec);
                 }
             });
-            if ui.button("Split PDF into Folder...").clicked() {
+            ui.add_space(8.0);
+            if primary_button(ui, "Split into Folder").clicked() {
                 if let (Some(src), Some(dir)) = (
                     self.pdf_split_input.clone(),
                     rfd::FileDialog::new().pick_folder(),
@@ -321,33 +440,30 @@ impl OmniGuiApp {
                         split_pdf(&src, &dir, &mode)
                     });
                     match res {
-                        Ok(files) => {
-                            self.status = format!("Created {} PDFs in {}", files.len(), dir.display());
-                        }
+                        Ok(files) => self.status = format!("Created {} PDFs in {}", files.len(), dir.display()),
                         Err(e) => self.status = format!("Error: {e}"),
                     }
                 }
             }
         });
 
-        ui.add_space(10.0);
-        ui.group(|ui| {
-            ui.label("Merge Multiple PDFs -> 1 PDF");
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Merge Multiple PDFs -> 1 PDF").size(17.0).strong());
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Add PDFs...").clicked() {
-                    if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .pick_files()
-                    {
+                if secondary_button(ui, "+ Add PDFs").clicked() {
+                    if let Some(files) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files() {
                         self.pdf_merge_inputs.extend(files);
                     }
                 }
-                if ui.button("Clear").clicked() {
+                if secondary_button(ui, "Clear").clicked() {
                     self.pdf_merge_inputs.clear();
                 }
+                ui.label(RichText::new(format!("{} PDF(s) queued", self.pdf_merge_inputs.len())).strong());
             });
-            ui.label(format!("Queued PDFs: {}", self.pdf_merge_inputs.len()));
-            if ui.button("Merge PDFs...").clicked() && !self.pdf_merge_inputs.is_empty() {
+            ui.add_space(8.0);
+            if primary_button(ui, "Merge PDFs").clicked() && !self.pdf_merge_inputs.is_empty() {
                 if let Some(out) = rfd::FileDialog::new()
                     .set_file_name("merged.pdf")
                     .add_filter("PDF", &["pdf"])
@@ -363,22 +479,17 @@ impl OmniGuiApp {
     }
 
     fn ui_editor(&mut self, ui: &mut egui::Ui) {
-        ui.heading("PDF & Document Editor (Safe Atomic Save)");
-        ui.checkbox(
-            &mut self.edit_create_backup,
-            "Create .bak backup automatically when overwriting",
-        );
-        ui.add_space(6.0);
+        ui.heading("PDF & Document Editor");
+        ui.checkbox(&mut self.edit_create_backup, "Create .bak backup automatically when overwriting");
+        ui.add_space(10.0);
 
-        ui.group(|ui| {
-            ui.label("PDF Editor — Metadata, Watermark Stamp & Delete Pages");
-            if ui.button("Open PDF...").clicked() {
-                self.edit_pdf_path = rfd::FileDialog::new()
-                    .add_filter("PDF", &["pdf"])
-                    .pick_file();
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("PDF Editor — Metadata, Watermark Stamp & Delete Pages").size(17.0).strong());
+            if secondary_button(ui, "Open PDF").clicked() {
+                self.edit_pdf_path = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file();
             }
             if let Some(ref p) = self.edit_pdf_path {
-                ui.small(format!("Loaded: {}", p.display()));
+                ui.label(RichText::new(format!("Loaded: {}", p.display())).weak());
             }
             ui.horizontal(|ui| {
                 ui.label("Title:");
@@ -386,13 +497,10 @@ impl OmniGuiApp {
                 ui.label("Author:");
                 ui.text_edit_singleline(&mut self.edit_pdf_author);
             });
-            if ui.button("Save PDF Metadata...").clicked() {
+            if primary_button(ui, "Save Metadata").clicked() {
                 if let (Some(src), Some(out)) = (
                     self.edit_pdf_path.clone(),
-                    rfd::FileDialog::new()
-                        .set_file_name("edited.pdf")
-                        .add_filter("PDF", &["pdf"])
-                        .save_file(),
+                    rfd::FileDialog::new().set_file_name("edited.pdf").add_filter("PDF", &["pdf"]).save_file(),
                 ) {
                     let meta = PdfMetadataUpdate {
                         title: (!self.edit_pdf_title.is_empty()).then(|| self.edit_pdf_title.clone()),
@@ -408,27 +516,15 @@ impl OmniGuiApp {
 
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Watermark / Stamp Text:");
+                ui.label("Stamp Text:");
                 ui.text_edit_singleline(&mut self.edit_pdf_stamp);
             });
-            if ui.button("Apply Stamp & Safe Save...").clicked() {
+            if primary_button(ui, "Apply Stamp").clicked() {
                 if let (Some(src), Some(out)) = (
                     self.edit_pdf_path.clone(),
-                    rfd::FileDialog::new()
-                        .set_file_name("stamped.pdf")
-                        .add_filter("PDF", &["pdf"])
-                        .save_file(),
+                    rfd::FileDialog::new().set_file_name("stamped.pdf").add_filter("PDF", &["pdf"]).save_file(),
                 ) {
-                    match pdf_stamp_text(
-                        &src,
-                        &out,
-                        &self.edit_pdf_stamp,
-                        50.0,
-                        780.0,
-                        18.0,
-                        None,
-                        self.edit_create_backup,
-                    ) {
+                    match pdf_stamp_text(&src, &out, &self.edit_pdf_stamp, 50.0, 780.0, 18.0, None, self.edit_create_backup) {
                         Ok(_) => self.status = format!("Stamped PDF safely saved to {}", out.display()),
                         Err(e) => self.status = format!("Error: {e}"),
                     }
@@ -440,19 +536,12 @@ impl OmniGuiApp {
                 ui.label("Delete Pages (e.g. 2,4):");
                 ui.text_edit_singleline(&mut self.edit_pdf_delete_pages);
             });
-            if ui.button("Delete Pages & Safe Save...").clicked() {
+            if secondary_button(ui, "Delete Pages").clicked() {
                 if let (Some(src), Some(out)) = (
                     self.edit_pdf_path.clone(),
-                    rfd::FileDialog::new()
-                        .set_file_name("trimmed.pdf")
-                        .add_filter("PDF", &["pdf"])
-                        .save_file(),
+                    rfd::FileDialog::new().set_file_name("trimmed.pdf").add_filter("PDF", &["pdf"]).save_file(),
                 ) {
-                    let list: Vec<u32> = self
-                        .edit_pdf_delete_pages
-                        .split(',')
-                        .filter_map(|s| s.trim().parse::<u32>().ok())
-                        .collect();
+                    let list: Vec<u32> = self.edit_pdf_delete_pages.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                     match pdf_delete_pages(&src, &out, &list, self.edit_create_backup) {
                         Ok(_) => self.status = format!("Deleted pages & safely saved {}", out.display()),
                         Err(e) => self.status = format!("Error: {e}"),
@@ -461,16 +550,14 @@ impl OmniGuiApp {
             }
         });
 
-        ui.add_space(10.0);
-        ui.group(|ui| {
-            ui.label("DOCX Editor — Format-Preserving Find & Replace");
-            if ui.button("Open DOCX...").clicked() {
-                self.edit_docx_path = rfd::FileDialog::new()
-                    .add_filter("Word Document", &["docx"])
-                    .pick_file();
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("DOCX Editor — Format-Preserving Find & Replace").size(17.0).strong());
+            if secondary_button(ui, "Open DOCX").clicked() {
+                self.edit_docx_path = rfd::FileDialog::new().add_filter("Word Document", &["docx"]).pick_file();
             }
             if let Some(ref p) = self.edit_docx_path {
-                ui.small(format!("Loaded: {}", p.display()));
+                ui.label(RichText::new(format!("Loaded: {}", p.display())).weak());
             }
             ui.horizontal(|ui| {
                 ui.label("Find:");
@@ -478,21 +565,12 @@ impl OmniGuiApp {
                 ui.label("Replace:");
                 ui.text_edit_singleline(&mut self.edit_docx_replace);
             });
-            if ui.button("Replace & Safe Save DOCX...").clicked() {
+            if primary_button(ui, "Replace & Save DOCX").clicked() {
                 if let (Some(src), Some(out)) = (
                     self.edit_docx_path.clone(),
-                    rfd::FileDialog::new()
-                        .set_file_name("edited.docx")
-                        .add_filter("Word Document", &["docx"])
-                        .save_file(),
+                    rfd::FileDialog::new().set_file_name("edited.docx").add_filter("Word Document", &["docx"]).save_file(),
                 ) {
-                    match docx_find_replace(
-                        &src,
-                        &out,
-                        &self.edit_docx_find,
-                        &self.edit_docx_replace,
-                        self.edit_create_backup,
-                    ) {
+                    match docx_find_replace(&src, &out, &self.edit_docx_find, &self.edit_docx_replace, self.edit_create_backup) {
                         Ok(n) => self.status = format!("Replaced {n} occurrence(s) & safely saved {}", out.display()),
                         Err(e) => self.status = format!("Error: {e}"),
                     }
@@ -503,17 +581,15 @@ impl OmniGuiApp {
 
     fn ui_image_tools(&mut self, ui: &mut egui::Ui) {
         ui.heading("ICO & SVG Converters (C++20 Engine)");
-        ui.add_space(6.0);
+        ui.add_space(12.0);
 
-        ui.group(|ui| {
-            ui.label("Image -> Multi-Size ICO");
-            if ui.button("Select Image...").clicked() {
-                self.ico_input = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
-                    .pick_file();
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Image -> Multi-Size ICO").size(17.0).strong());
+            if secondary_button(ui, "Select Image").clicked() {
+                self.ico_input = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file();
             }
             if let Some(ref p) = self.ico_input {
-                ui.small(p.display().to_string());
+                ui.label(RichText::new(p.display().to_string()).weak());
             }
             ui.horizontal(|ui| {
                 ui.label("Sizes:");
@@ -522,28 +598,18 @@ impl OmniGuiApp {
                 egui::ComboBox::from_id_salt("ico_q")
                     .selected_text(&self.ico_quality)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.ico_quality, "high".into(), "high");
-                        ui.selectable_value(&mut self.ico_quality, "balanced".into(), "balanced");
-                        ui.selectable_value(&mut self.ico_quality, "fast".into(), "fast");
+                        ui.selectable_value(&mut self.ico_quality, "high".into(), "High");
+                        ui.selectable_value(&mut self.ico_quality, "balanced".into(), "Balanced");
+                        ui.selectable_value(&mut self.ico_quality, "fast".into(), "Fast");
                     });
             });
-            if ui.button("Generate ICO...").clicked() {
+            if primary_button(ui, "Generate ICO").clicked() {
                 if let (Some(src), Some(out)) = (
                     self.ico_input.clone(),
-                    rfd::FileDialog::new()
-                        .set_file_name("icon.ico")
-                        .add_filter("ICO", &["ico"])
-                        .save_file(),
+                    rfd::FileDialog::new().set_file_name("icon.ico").add_filter("ICO", &["ico"]).save_file(),
                 ) {
-                    let sizes: Vec<u32> = self
-                        .ico_sizes
-                        .split(',')
-                        .filter_map(|s| s.trim().parse::<u32>().ok())
-                        .collect();
-                    let opts = IcoOptions {
-                        sizes,
-                        quality: ResizeQuality::from_str_loose(&self.ico_quality),
-                    };
+                    let sizes: Vec<u32> = self.ico_sizes.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                    let opts = IcoOptions { sizes, quality: ResizeQuality::from_str_loose(&self.ico_quality) };
                     match image_to_ico(&src, &out, &opts) {
                         Ok(_) => self.status = format!("Created ICO: {}", out.display()),
                         Err(e) => self.status = format!("Error: {e}"),
@@ -552,44 +618,34 @@ impl OmniGuiApp {
             }
         });
 
-        ui.add_space(10.0);
-        ui.group(|ui| {
-            ui.label("Image -> SVG Code");
-            if ui.button("Select Image for SVG...").clicked() {
-                self.svg_input = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
-                    .pick_file();
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Image -> SVG Code").size(17.0).strong());
+            if secondary_button(ui, "Select Image").clicked() {
+                self.svg_input = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file();
             }
             ui.horizontal(|ui| {
                 ui.label("Mode:");
                 egui::ComboBox::from_id_salt("svg_m")
                     .selected_text(&self.svg_mode)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.svg_mode, "vector".into(), "vector");
-                        ui.selectable_value(&mut self.svg_mode, "embed".into(), "embed");
+                        ui.selectable_value(&mut self.svg_mode, "vector".into(), "Vector (<rect>)");
+                        ui.selectable_value(&mut self.svg_mode, "embed".into(), "Embed (Data URI)");
                     });
                 ui.label("Max Width:");
                 ui.add(egui::DragValue::new(&mut self.svg_max_width).range(8..=256));
             });
-            if ui.button("Generate & Save SVG...").clicked() {
+            if primary_button(ui, "Generate SVG").clicked() {
                 if let Some(src) = self.svg_input.clone() {
                     let opts = SvgOptions {
-                        mode: if self.svg_mode == "embed" {
-                            SvgMode::Embed
-                        } else {
-                            SvgMode::Vector
-                        },
+                        mode: if self.svg_mode == "embed" { SvgMode::Embed } else { SvgMode::Vector },
                         max_width: self.svg_max_width,
                         color_step: 16,
                     };
                     match image_to_svg_code(&src, &opts) {
                         Ok(svg) => {
-                            self.svg_preview = svg.chars().take(1200).collect();
-                            if let Some(out) = rfd::FileDialog::new()
-                                .set_file_name("converted.svg")
-                                .add_filter("SVG", &["svg"])
-                                .save_file()
-                            {
+                            self.svg_preview = svg.chars().take(1000).collect();
+                            if let Some(out) = rfd::FileDialog::new().set_file_name("converted.svg").add_filter("SVG", &["svg"]).save_file() {
                                 let _ = std::fs::write(&out, svg);
                                 self.status = format!("Saved SVG: {}", out.display());
                             }
@@ -606,116 +662,95 @@ impl OmniGuiApp {
 
     fn ui_documents(&mut self, ui: &mut egui::Ui) {
         ui.heading("DOCX / TXT / Markdown -> PDF");
-        if ui.button("Select Document...").clicked() {
-            self.doc_input = rfd::FileDialog::new()
-                .add_filter("Documents", &["docx", "txt", "md"])
-                .pick_file();
-        }
-        if let Some(ref p) = self.doc_input {
-            ui.small(p.display().to_string());
-        }
-        ui.checkbox(&mut self.doc_use_libreoffice, "Use LibreOffice fallback when installed");
-        if ui.button("Convert Document to PDF...").clicked() {
-            if let (Some(src), Some(out)) = (
-                self.doc_input.clone(),
-                rfd::FileDialog::new()
-                    .set_file_name("document.pdf")
-                    .add_filter("PDF", &["pdf"])
-                    .save_file(),
-            ) {
-                let is_docx = src
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.eq_ignore_ascii_case("docx"))
-                    .unwrap_or(false);
-                let res = if is_docx {
-                    docx_to_pdf(&src, &out, self.doc_use_libreoffice)
-                } else {
-                    text_to_pdf(&src, &out)
-                };
-                match res {
-                    Ok(_) => self.status = format!("Saved PDF: {}", out.display()),
-                    Err(e) => self.status = format!("Error: {e}"),
+        ui.add_space(12.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            if secondary_button(ui, "Select Document").clicked() {
+                self.doc_input = rfd::FileDialog::new().add_filter("Documents", &["docx", "txt", "md"]).pick_file();
+            }
+            if let Some(ref p) = self.doc_input {
+                ui.label(RichText::new(p.display().to_string()).weak());
+            }
+            ui.checkbox(&mut self.doc_use_libreoffice, "Use LibreOffice fallback when installed");
+            ui.add_space(8.0);
+            if primary_button(ui, "Convert to PDF").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.doc_input.clone(),
+                    rfd::FileDialog::new().set_file_name("document.pdf").add_filter("PDF", &["pdf"]).save_file(),
+                ) {
+                    let is_docx = src.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("docx")).unwrap_or(false);
+                    let res = if is_docx { docx_to_pdf(&src, &out, self.doc_use_libreoffice) } else { text_to_pdf(&src, &out) };
+                    match res {
+                        Ok(_) => self.status = format!("Saved PDF: {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
                 }
             }
-        }
+        });
     }
 
     fn ui_video_to_audio(&mut self, ui: &mut egui::Ui) {
         ui.heading("Video -> Audio (FFmpeg)");
-        if ui.button("Select Video...").clicked() {
-            self.vid_input = rfd::FileDialog::new()
-                .add_filter("Video", &["mp4", "mkv", "webm", "mov", "avi"])
-                .pick_file();
-        }
-        if let Some(ref p) = self.vid_input {
-            ui.small(p.display().to_string());
-        }
-        ui.horizontal(|ui| {
-            ui.label("Format:");
-            egui::ComboBox::from_id_salt("aud_fmt")
-                .selected_text(&self.aud_format)
-                .show_ui(ui, |ui| {
-                    for f in ["mp3", "aac", "m4a", "flac", "wav", "ogg", "opus"] {
-                        ui.selectable_value(&mut self.aud_format, f.into(), f);
-                    }
-                });
-            ui.label("Bitrate:");
-            egui::ComboBox::from_id_salt("aud_br")
-                .selected_text(&self.aud_bitrate)
-                .show_ui(ui, |ui| {
-                    for b in ["128k", "192k", "256k", "320k"] {
-                        ui.selectable_value(&mut self.aud_bitrate, b.into(), b);
-                    }
-                });
-            ui.label("Encoder:");
-            ui.text_edit_singleline(&mut self.aud_encoder);
-        });
-        if ui.button("Extract Audio...").clicked() {
-            if let (Some(src), Some(out)) = (
-                self.vid_input.clone(),
-                rfd::FileDialog::new()
-                    .set_file_name(format!("audio.{}", self.aud_format))
-                    .save_file(),
-            ) {
-                let res = AudioFormat::from_str_loose(&self.aud_format).and_then(|fmt| {
-                    let enc = if self.aud_encoder.trim().is_empty() || self.aud_encoder == "auto" {
-                        None
-                    } else {
-                        Some(self.aud_encoder.clone())
-                    };
-                    video_to_audio(
-                        &src,
-                        &out,
-                        &AudioOptions {
+        ui.add_space(12.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            if secondary_button(ui, "Select Video").clicked() {
+                self.vid_input = rfd::FileDialog::new().add_filter("Video", &["mp4", "mkv", "webm", "mov", "avi"]).pick_file();
+            }
+            if let Some(ref p) = self.vid_input {
+                ui.label(RichText::new(p.display().to_string()).weak());
+            }
+            ui.horizontal(|ui| {
+                ui.label("Format:");
+                egui::ComboBox::from_id_salt("aud_fmt")
+                    .selected_text(&self.aud_format)
+                    .show_ui(ui, |ui| {
+                        for f in ["mp3", "aac", "m4a", "flac", "wav", "ogg", "opus"] {
+                            ui.selectable_value(&mut self.aud_format, f.into(), f);
+                        }
+                    });
+                ui.label("Bitrate:");
+                egui::ComboBox::from_id_salt("aud_br")
+                    .selected_text(&self.aud_bitrate)
+                    .show_ui(ui, |ui| {
+                        for b in ["128k", "192k", "256k", "320k"] {
+                            ui.selectable_value(&mut self.aud_bitrate, b.into(), b);
+                        }
+                    });
+            });
+            ui.add_space(8.0);
+            if primary_button(ui, "Extract Audio").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.vid_input.clone(),
+                    rfd::FileDialog::new().set_file_name(format!("audio.{}", self.aud_format)).save_file(),
+                ) {
+                    let res = AudioFormat::from_str_loose(&self.aud_format).and_then(|fmt| {
+                        video_to_audio(&src, &out, &AudioOptions {
                             format: fmt,
                             bitrate: Some(self.aud_bitrate.clone()),
                             sample_rate: Some(44100),
                             channels: Some(2),
-                            encoder: enc,
-                        },
-                    )
-                });
-                match res {
-                    Ok(p) => self.status = format!("Extracted audio: {}", p.display()),
-                    Err(e) => self.status = format!("Error: {e}"),
+                            encoder: None,
+                        })
+                    });
+                    match res {
+                        Ok(p) => self.status = format!("Extracted audio: {}", p.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
                 }
             }
-        }
+        });
     }
 
     fn ui_utilities(&mut self, ui: &mut egui::Ui) {
         ui.heading("Archive, C++20 Checksums & QR Generator");
-        ui.add_space(6.0);
+        ui.add_space(12.0);
 
-        ui.group(|ui| {
-            ui.label("C++20 File Checksums (SHA-256 & CRC32)");
-            if ui.button("Select File to Hash...").clicked() {
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("C++20 File Checksums (SHA-256 & CRC32)").size(17.0).strong());
+            if primary_button(ui, "Hash File").clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                     match compute_file_checksums(&p) {
                         Ok(s) => {
-                            self.checksum_output =
-                                serde_json::to_string_pretty(&s).unwrap_or_default();
+                            self.checksum_output = serde_json::to_string_pretty(&s).unwrap_or_default();
                             self.status = format!("Hashed {}", p.display());
                         }
                         Err(e) => self.status = format!("Error: {e}"),
@@ -727,17 +762,14 @@ impl OmniGuiApp {
             }
         });
 
-        ui.add_space(10.0);
-        ui.group(|ui| {
-            ui.label("ZIP Archive Pack & Extract");
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("ZIP Archive Pack & Extract").size(17.0).strong());
             ui.horizontal(|ui| {
-                if ui.button("Pack Files to ZIP...").clicked() {
+                if primary_button(ui, "Pack to ZIP").clicked() {
                     if let (Some(files), Some(out)) = (
                         rfd::FileDialog::new().pick_files(),
-                        rfd::FileDialog::new()
-                            .set_file_name("archive.zip")
-                            .add_filter("ZIP", &["zip"])
-                            .save_file(),
+                        rfd::FileDialog::new().set_file_name("archive.zip").add_filter("ZIP", &["zip"]).save_file(),
                     ) {
                         match zip_create(&files, &out) {
                             Ok(_) => self.status = format!("Created ZIP: {}", out.display()),
@@ -745,18 +777,13 @@ impl OmniGuiApp {
                         }
                     }
                 }
-                if ui.button("Extract ZIP to Folder...").clicked() {
+                if secondary_button(ui, "Extract ZIP").clicked() {
                     if let (Some(zip_file), Some(dir)) = (
-                        rfd::FileDialog::new()
-                            .add_filter("ZIP", &["zip"])
-                            .pick_file(),
+                        rfd::FileDialog::new().add_filter("ZIP", &["zip"]).pick_file(),
                         rfd::FileDialog::new().pick_folder(),
                     ) {
                         match zip_extract(&zip_file, &dir) {
-                            Ok(f) => {
-                                self.status =
-                                    format!("Extracted {} file(s) to {}", f.len(), dir.display());
-                            }
+                            Ok(f) => self.status = format!("Extracted {} file(s) to {}", f.len(), dir.display()),
                             Err(e) => self.status = format!("Error: {e}"),
                         }
                     }
@@ -764,16 +791,12 @@ impl OmniGuiApp {
             });
         });
 
-        ui.add_space(10.0);
-        ui.group(|ui| {
-            ui.label("QR Code Generator (SVG)");
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("QR Code Generator (SVG)").size(17.0).strong());
             ui.text_edit_singleline(&mut self.qr_text);
-            if ui.button("Generate & Save QR SVG...").clicked() {
-                if let Some(out) = rfd::FileDialog::new()
-                    .set_file_name("qrcode.svg")
-                    .add_filter("SVG", &["svg"])
-                    .save_file()
-                {
+            if primary_button(ui, "Save QR SVG").clicked() {
+                if let Some(out) = rfd::FileDialog::new().set_file_name("qrcode.svg").add_filter("SVG", &["svg"]).save_file() {
                     match generate_qr_svg(&self.qr_text).and_then(|svg| {
                         std::fs::write(&out, svg)?;
                         Ok(())
@@ -788,85 +811,107 @@ impl OmniGuiApp {
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {
         ui.heading("C++20 Native File Inspector");
-        if ui.button("Pick File to Analyze...").clicked() {
-            if let Some(p) = rfd::FileDialog::new().pick_file() {
-                match analyze_file(&p) {
-                    Ok(info) => {
-                        self.inspect_output =
-                            serde_json::to_string_pretty(&info).unwrap_or_default();
-                        self.status = format!("Analyzed {}", p.display());
+        ui.add_space(12.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            if primary_button(ui, "Analyze File").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    match analyze_file(&p) {
+                        Ok(info) => {
+                            self.inspect_output = serde_json::to_string_pretty(&info).unwrap_or_default();
+                            self.status = format!("Analyzed {}", p.display());
+                        }
+                        Err(e) => self.status = format!("Error: {e}"),
                     }
-                    Err(e) => self.status = format!("Error: {e}"),
                 }
             }
-        }
-        if !self.inspect_output.is_empty() {
-            ui.code(&self.inspect_output);
-        }
+            if !self.inspect_output.is_empty() {
+                ui.code(&self.inspect_output);
+            }
+        });
     }
 
     fn ui_hardware(&mut self, ui: &mut egui::Ui) {
         ui.heading("Hardware & Environment");
-        if ui.button("Refresh").clicked() {
-            self.hw = collect_hardware_info();
-        }
-        ui.add_space(6.0);
-        ui.code(serde_json::to_string_pretty(&self.hw).unwrap_or_default());
+        ui.add_space(12.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            if secondary_button(ui, "Refresh Hardware").clicked() {
+                self.hw = collect_hardware_info();
+            }
+            ui.add_space(8.0);
+            ui.code(serde_json::to_string_pretty(&self.hw).unwrap_or_default());
+        });
     }
 
     fn ui_settings(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Application Settings");
-        ui.add_space(6.0);
+        ui.add_space(12.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Theme:");
+                let prev = self.settings.theme;
+                egui::ComboBox::from_id_salt("app_theme")
+                    .selected_text(format!("{:?}", self.settings.theme))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.settings.theme, AppTheme::Dark, "Dark (Obsidian)");
+                        ui.selectable_value(&mut self.settings.theme, AppTheme::Midnight, "Midnight (Navy)");
+                        ui.selectable_value(&mut self.settings.theme, AppTheme::Light, "Light (Clean)");
+                    });
+                if self.settings.theme != prev {
+                    configure_style(ctx, self.settings.theme);
+                }
+            });
 
-        ui.horizontal(|ui| {
-            ui.label("Theme:");
-            let prev = self.settings.theme;
-            egui::ComboBox::from_id_salt("app_theme")
-                .selected_text(format!("{:?}", self.settings.theme))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.settings.theme, AppTheme::Dark, "Dark");
-                    ui.selectable_value(&mut self.settings.theme, AppTheme::Light, "Light");
-                    ui.selectable_value(&mut self.settings.theme, AppTheme::Midnight, "Midnight");
-                });
-            if self.settings.theme != prev {
-                apply_theme(ctx, self.settings.theme);
-            }
-        });
+            ui.checkbox(
+                &mut self.settings.autostart,
+                "Launch OmniConvert automatically at OS login (Windows Registry / Linux XDG)",
+            );
+            ui.checkbox(&mut self.settings.start_minimized, "Start minimized");
 
-        ui.checkbox(
-            &mut self.settings.autostart,
-            "Launch OmniConvert automatically at OS login (Windows Registry / Linux XDG)",
-        );
-        ui.checkbox(&mut self.settings.start_minimized, "Start minimized");
+            ui.horizontal(|ui| {
+                ui.label("Default Output Folder:");
+                ui.text_edit_singleline(&mut self.settings.default_output_dir);
+                if secondary_button(ui, "Browse").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.settings.default_output_dir = dir.display().to_string();
+                    }
+                }
+            });
 
-        ui.horizontal(|ui| {
-            ui.label("Default Output Folder:");
-            ui.text_edit_singleline(&mut self.settings.default_output_dir);
-            if ui.button("Browse...").clicked() {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    self.settings.default_output_dir = dir.display().to_string();
+            ui.add_space(12.0);
+            if primary_button(ui, "Save & Apply").clicked() {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("omni-gui"));
+                let res = save_settings(&self.settings)
+                    .and_then(|_| apply_autostart(self.settings.autostart, &exe));
+                match res {
+                    Ok(_) => self.status = "Settings saved and OS startup updated.".into(),
+                    Err(e) => self.status = format!("Error saving settings: {e}"),
                 }
             }
         });
-
-        ui.add_space(10.0);
-        if ui.button("Save & Apply Settings").clicked() {
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("omni-gui"));
-            let res = save_settings(&self.settings)
-                .and_then(|_| apply_autostart(self.settings.autostart, &exe));
-            match res {
-                Ok(_) => self.status = "Settings saved and OS startup updated.".into(),
-                Err(e) => self.status = format!("Error saving settings: {e}"),
-            }
-        }
     }
 }
 
+fn load_app_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../../../resources/icons/app_icon.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
 fn main() -> eframe::Result<()> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1120.0, 720.0])
+        .with_min_inner_size([840.0, 540.0]);
+    if let Some(icon) = load_app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([720.0, 480.0]),
+        viewport,
         ..Default::default()
     };
 

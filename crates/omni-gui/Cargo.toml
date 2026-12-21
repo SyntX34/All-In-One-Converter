@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 omni-core = { path = "../omni-core" }
 eframe = "0.31"
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
 serde_json = { workspace = true }
