@@ -27,8 +27,26 @@ impl PageSize {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum FitMode {
+    Cover,
+    Contain,
+    Stretch,
+}
+
+impl FitMode {
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "contain" | "fit" => Self::Contain,
+            "stretch" => Self::Stretch,
+            _ => Self::Cover,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct ImagePdfLayout {
     pub page_size: PageSize,
+    pub fit_mode: FitMode,
     pub landscape: bool,
     pub margin_pt: f32,
 }
@@ -37,6 +55,7 @@ impl Default for ImagePdfLayout {
     fn default() -> Self {
         Self {
             page_size: PageSize::Auto,
+            fit_mode: FitMode::Cover,
             landscape: false,
             margin_pt: 0.0,
         }
@@ -121,9 +140,17 @@ pub fn write_image_pdf_with_layout(
         let margin = layout.margin_pt.max(0.0);
         let avail_w = (page_w - 2.0 * margin).max(1.0);
         let avail_h = (page_h - 2.0 * margin).max(1.0);
-        let scale = (avail_w / img_w).min(avail_h / img_h);
-        let draw_w = img_w * scale;
-        let draw_h = img_h * scale;
+        let (draw_w, draw_h) = match layout.fit_mode {
+            FitMode::Contain => {
+                let scale = (avail_w / img_w).min(avail_h / img_h);
+                (img_w * scale, img_h * scale)
+            }
+            FitMode::Cover => {
+                let scale = (avail_w / img_w).max(avail_h / img_h);
+                (img_w * scale, img_h * scale)
+            }
+            FitMode::Stretch => (avail_w, avail_h),
+        };
         let offset_x = (page_w - draw_w) * 0.5;
         let offset_y = (page_h - draw_h) * 0.5;
 

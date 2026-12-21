@@ -455,6 +455,7 @@ fn main() {
         } => {
             let layout = ImagePdfLayout {
                 page_size: PageSize::from_str_loose(&page_size),
+                fit_mode: omni_core::pdf_writer::FitMode::Cover,
                 landscape,
                 margin_pt: margin,
             };

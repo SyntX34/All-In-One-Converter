@@ -16,7 +16,7 @@ use omni_core::pdf_editor::{
     pdf_delete_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
 };
 use omni_core::pdf_tools::{merge_pdfs, parse_page_ranges, pdf_info, split_pdf, SplitMode};
-use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
+use omni_core::pdf_writer::{FitMode, ImagePdfLayout, PageSize};
 use omni_core::settings::{apply_autostart, load_settings, save_settings, AppSettings, AppTheme};
 use omni_core::sysinfo_probe::{collect_hardware_info, HardwareInfo};
 use std::path::PathBuf;
@@ -65,6 +65,7 @@ struct OmniGuiApp {
 
     img_inputs: Vec<PathBuf>,
     pdf_page_size: String,
+    pdf_fit_mode: String,
     pdf_landscape: bool,
     pdf_margin: f32,
 
@@ -127,6 +128,7 @@ impl OmniGuiApp {
             progress: Arc::new(Mutex::new(ProgressState::default())),
             img_inputs: Vec::new(),
             pdf_page_size,
+            pdf_fit_mode: "cover".to_string(),
             pdf_landscape: false,
             pdf_margin: 0.0,
             pdf_merge_inputs: Vec::new(),
@@ -250,6 +252,16 @@ fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         .corner_radius(CornerRadius::same(8))
         .min_size(Vec2::new(125.0, 36.0));
     ui.add(btn)
+}
+
+/* Derives a default export filename from the imported file stem (e.g. photo.png -> photo.pdf). */
+fn default_export_name(input: Option<&PathBuf>, fallback: &str, ext: &str) -> String {
+    let stem = input
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
+    format!("{stem}.{ext}")
 }
 
 impl eframe::App for OmniGuiApp {
@@ -512,9 +524,18 @@ impl OmniGuiApp {
                         ui.selectable_value(&mut self.pdf_page_size, "a4".into(), "A4");
                         ui.selectable_value(&mut self.pdf_page_size, "letter".into(), "Letter");
                     });
-                ui.add_space(12.0);
+                ui.add_space(10.0);
+                ui.label("Fit:");
+                egui::ComboBox::from_id_salt("pdf_fit")
+                    .selected_text(&self.pdf_fit_mode)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pdf_fit_mode, "cover".into(), "Fill Page (No Borders)");
+                        ui.selectable_value(&mut self.pdf_fit_mode, "contain".into(), "Fit Inside");
+                        ui.selectable_value(&mut self.pdf_fit_mode, "stretch".into(), "Stretch");
+                    });
+                ui.add_space(10.0);
                 ui.checkbox(&mut self.pdf_landscape, "Landscape");
-                ui.add_space(12.0);
+                ui.add_space(10.0);
                 ui.label("Margin (pt):");
                 ui.add(egui::DragValue::new(&mut self.pdf_margin).range(0.0..=144.0));
             });
@@ -525,13 +546,15 @@ impl OmniGuiApp {
                     self.status = "Select at least one image first.".into();
                     return;
                 }
+                let default_name = default_export_name(self.img_inputs.first(), "converted", "pdf");
                 if let Some(out) = rfd::FileDialog::new()
-                    .set_file_name("converted.pdf")
+                    .set_file_name(&default_name)
                     .add_filter("PDF", &["pdf"])
                     .save_file()
                 {
                     let layout = ImagePdfLayout {
                         page_size: PageSize::from_str_loose(&self.pdf_page_size),
+                        fit_mode: FitMode::from_str_loose(&self.pdf_fit_mode),
                         landscape: self.pdf_landscape,
                         margin_pt: self.pdf_margin,
                     };
@@ -768,9 +791,10 @@ impl OmniGuiApp {
                     });
             });
             if primary_button(ui, "Generate ICO").clicked() {
+                let default_name = default_export_name(self.ico_input.as_ref(), "icon", "ico");
                 if let (Some(src), Some(out)) = (
                     self.ico_input.clone(),
-                    rfd::FileDialog::new().set_file_name("icon.ico").add_filter("ICO", &["ico"]).save_file(),
+                    rfd::FileDialog::new().set_file_name(&default_name).add_filter("ICO", &["ico"]).save_file(),
                 ) {
                     let sizes: Vec<u32> = self.ico_sizes.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                     let opts = IcoOptions { sizes, quality: ResizeQuality::from_str_loose(&self.ico_quality) };
@@ -809,7 +833,8 @@ impl OmniGuiApp {
                     match image_to_svg_code(&src, &opts) {
                         Ok(svg) => {
                             self.svg_preview = svg.chars().take(1000).collect();
-                            if let Some(out) = rfd::FileDialog::new().set_file_name("converted.svg").add_filter("SVG", &["svg"]).save_file() {
+                            let default_name = default_export_name(Some(&src), "converted", "svg");
+                            if let Some(out) = rfd::FileDialog::new().set_file_name(&default_name).add_filter("SVG", &["svg"]).save_file() {
                                 let _ = std::fs::write(&out, svg);
                                 self.status = format!("Saved SVG: {}", out.display());
                             }
@@ -837,9 +862,10 @@ impl OmniGuiApp {
             ui.checkbox(&mut self.doc_use_libreoffice, "Use LibreOffice fallback when installed");
             ui.add_space(8.0);
             if primary_button(ui, "Convert to PDF").clicked() {
+                let default_name = default_export_name(self.doc_input.as_ref(), "document", "pdf");
                 if let (Some(src), Some(out)) = (
                     self.doc_input.clone(),
-                    rfd::FileDialog::new().set_file_name("document.pdf").add_filter("PDF", &["pdf"]).save_file(),
+                    rfd::FileDialog::new().set_file_name(&default_name).add_filter("PDF", &["pdf"]).save_file(),
                 ) {
                     let is_docx = src.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("docx")).unwrap_or(false);
                     let res = if is_docx { docx_to_pdf(&src, &out, self.doc_use_libreoffice) } else { text_to_pdf(&src, &out) };
@@ -882,9 +908,10 @@ impl OmniGuiApp {
             });
             ui.add_space(8.0);
             if primary_button(ui, "Extract Audio").clicked() {
+                let default_name = default_export_name(self.vid_input.as_ref(), "audio", &self.aud_format);
                 if let (Some(src), Some(out)) = (
                     self.vid_input.clone(),
-                    rfd::FileDialog::new().set_file_name(format!("audio.{}", self.aud_format)).save_file(),
+                    rfd::FileDialog::new().set_file_name(&default_name).save_file(),
                 ) {
                     let res = AudioFormat::from_str_loose(&self.aud_format).and_then(|fmt| {
                         video_to_audio(&src, &out, &AudioOptions {

@@ -90,6 +90,7 @@ async fn api_img2pdf(mut multipart: Multipart) -> Response {
     let out_pdf = unique_temp_path("out", "pdf");
     let layout = ImagePdfLayout {
         page_size,
+        fit_mode: omni_core::pdf_writer::FitMode::Cover,
         landscape,
         margin_pt,
     };
