@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use omni_core::doc_editor::docx_find_replace;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::images_to_pdf_with_layout;
 use omni_core::image_tools::{
@@ -8,6 +9,9 @@ use omni_core::image_tools::{
 };
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::analyze_file;
+use omni_core::pdf_editor::{
+    pdf_delete_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
+};
 use omni_core::pdf_tools::{merge_pdfs, parse_page_ranges, pdf_info, split_pdf, SplitMode};
 use omni_core::pdf_writer::{ImagePdfLayout, PageSize};
 use omni_core::settings::{apply_autostart, load_settings, save_settings, AppSettings, AppTheme};
@@ -18,6 +22,7 @@ use std::path::PathBuf;
 enum Tab {
     ImagesToPdf,
     PdfTools,
+    Editor,
     ImageTools,
     Documents,
     VideoToAudio,
@@ -65,6 +70,17 @@ struct OmniGuiApp {
 
     /* C++20 Inspector */
     inspect_output: String,
+
+    /* PDF & DOCX Safe Editor */
+    edit_pdf_path: Option<PathBuf>,
+    edit_pdf_title: String,
+    edit_pdf_author: String,
+    edit_pdf_stamp: String,
+    edit_pdf_delete_pages: String,
+    edit_docx_path: Option<PathBuf>,
+    edit_docx_find: String,
+    edit_docx_replace: String,
+    edit_create_backup: bool,
 }
 
 impl OmniGuiApp {
@@ -103,6 +119,15 @@ impl OmniGuiApp {
             aud_bitrate,
             aud_encoder: "auto".to_string(),
             inspect_output: String::new(),
+            edit_pdf_path: None,
+            edit_pdf_title: String::new(),
+            edit_pdf_author: "SyntX34".to_string(),
+            edit_pdf_stamp: "CONFIDENTIAL".to_string(),
+            edit_pdf_delete_pages: String::new(),
+            edit_docx_path: None,
+            edit_docx_find: String::new(),
+            edit_docx_replace: String::new(),
+            edit_create_backup: true,
         }
     }
 }
@@ -135,6 +160,7 @@ impl eframe::App for OmniGuiApp {
                 let nav = [
                     (Tab::ImagesToPdf, "Images -> 1 PDF"),
                     (Tab::PdfTools, "PDF Split & Merge"),
+                    (Tab::Editor, "PDF & Doc Editor"),
                     (Tab::ImageTools, "ICO & SVG Tools"),
                     (Tab::Documents, "DOCX / TXT -> PDF"),
                     (Tab::VideoToAudio, "Video -> Audio"),
@@ -163,6 +189,7 @@ impl eframe::App for OmniGuiApp {
             egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
                 Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
                 Tab::PdfTools => self.ui_pdf_tools(ui),
+                Tab::Editor => self.ui_editor(ui),
                 Tab::ImageTools => self.ui_image_tools(ui),
                 Tab::Documents => self.ui_documents(ui),
                 Tab::VideoToAudio => self.ui_video_to_audio(ui),
@@ -317,6 +344,145 @@ impl OmniGuiApp {
                 {
                     match merge_pdfs(&self.pdf_merge_inputs, &out) {
                         Ok(_) => self.status = format!("Merged PDF saved to {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+        });
+    }
+
+    fn ui_editor(&mut self, ui: &mut egui::Ui) {
+        ui.heading("PDF & Document Editor (Safe Atomic Save)");
+        ui.checkbox(
+            &mut self.edit_create_backup,
+            "Create .bak backup automatically when overwriting",
+        );
+        ui.add_space(6.0);
+
+        ui.group(|ui| {
+            ui.label("PDF Editor — Metadata, Watermark Stamp & Delete Pages");
+            if ui.button("Open PDF...").clicked() {
+                self.edit_pdf_path = rfd::FileDialog::new()
+                    .add_filter("PDF", &["pdf"])
+                    .pick_file();
+            }
+            if let Some(ref p) = self.edit_pdf_path {
+                ui.small(format!("Loaded: {}", p.display()));
+            }
+            ui.horizontal(|ui| {
+                ui.label("Title:");
+                ui.text_edit_singleline(&mut self.edit_pdf_title);
+                ui.label("Author:");
+                ui.text_edit_singleline(&mut self.edit_pdf_author);
+            });
+            if ui.button("Save PDF Metadata...").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.edit_pdf_path.clone(),
+                    rfd::FileDialog::new()
+                        .set_file_name("edited.pdf")
+                        .add_filter("PDF", &["pdf"])
+                        .save_file(),
+                ) {
+                    let meta = PdfMetadataUpdate {
+                        title: (!self.edit_pdf_title.is_empty()).then(|| self.edit_pdf_title.clone()),
+                        author: (!self.edit_pdf_author.is_empty()).then(|| self.edit_pdf_author.clone()),
+                        ..Default::default()
+                    };
+                    match pdf_set_metadata(&src, &out, &meta, self.edit_create_backup) {
+                        Ok(_) => self.status = format!("Safely saved metadata to {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Watermark / Stamp Text:");
+                ui.text_edit_singleline(&mut self.edit_pdf_stamp);
+            });
+            if ui.button("Apply Stamp & Safe Save...").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.edit_pdf_path.clone(),
+                    rfd::FileDialog::new()
+                        .set_file_name("stamped.pdf")
+                        .add_filter("PDF", &["pdf"])
+                        .save_file(),
+                ) {
+                    match pdf_stamp_text(
+                        &src,
+                        &out,
+                        &self.edit_pdf_stamp,
+                        50.0,
+                        780.0,
+                        18.0,
+                        None,
+                        self.edit_create_backup,
+                    ) {
+                        Ok(_) => self.status = format!("Stamped PDF safely saved to {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Delete Pages (e.g. 2,4):");
+                ui.text_edit_singleline(&mut self.edit_pdf_delete_pages);
+            });
+            if ui.button("Delete Pages & Safe Save...").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.edit_pdf_path.clone(),
+                    rfd::FileDialog::new()
+                        .set_file_name("trimmed.pdf")
+                        .add_filter("PDF", &["pdf"])
+                        .save_file(),
+                ) {
+                    let list: Vec<u32> = self
+                        .edit_pdf_delete_pages
+                        .split(',')
+                        .filter_map(|s| s.trim().parse::<u32>().ok())
+                        .collect();
+                    match pdf_delete_pages(&src, &out, &list, self.edit_create_backup) {
+                        Ok(_) => self.status = format!("Deleted pages & safely saved {}", out.display()),
+                        Err(e) => self.status = format!("Error: {e}"),
+                    }
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.group(|ui| {
+            ui.label("DOCX Editor — Format-Preserving Find & Replace");
+            if ui.button("Open DOCX...").clicked() {
+                self.edit_docx_path = rfd::FileDialog::new()
+                    .add_filter("Word Document", &["docx"])
+                    .pick_file();
+            }
+            if let Some(ref p) = self.edit_docx_path {
+                ui.small(format!("Loaded: {}", p.display()));
+            }
+            ui.horizontal(|ui| {
+                ui.label("Find:");
+                ui.text_edit_singleline(&mut self.edit_docx_find);
+                ui.label("Replace:");
+                ui.text_edit_singleline(&mut self.edit_docx_replace);
+            });
+            if ui.button("Replace & Safe Save DOCX...").clicked() {
+                if let (Some(src), Some(out)) = (
+                    self.edit_docx_path.clone(),
+                    rfd::FileDialog::new()
+                        .set_file_name("edited.docx")
+                        .add_filter("Word Document", &["docx"])
+                        .save_file(),
+                ) {
+                    match docx_find_replace(
+                        &src,
+                        &out,
+                        &self.edit_docx_find,
+                        &self.edit_docx_replace,
+                        self.edit_create_backup,
+                    ) {
+                        Ok(n) => self.status = format!("Replaced {n} occurrence(s) & safely saved {}", out.display()),
                         Err(e) => self.status = format!("Error: {e}"),
                     }
                 }

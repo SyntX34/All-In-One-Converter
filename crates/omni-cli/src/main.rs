@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 use omni_core::data_tools::{csv_to_json, file_to_data_uri, json_to_csv};
+use omni_core::doc_editor::docx_find_replace;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::{convert_image, images_to_pdf_with_layout};
 use omni_core::image_tools::{
@@ -8,6 +9,9 @@ use omni_core::image_tools::{
 };
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::{analyze_file, recover_jpeg_bytes};
+use omni_core::pdf_editor::{
+    pdf_delete_pages, pdf_reorder_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
+};
 use omni_core::pdf_tools::{
     merge_pdfs, parse_page_ranges, pdf_info, rotate_pdf, split_pdf, SplitMode,
 };
@@ -96,6 +100,82 @@ enum Commands {
         degrees: i32,
         #[arg(long)]
         pages: Option<String>,
+    },
+
+    /* Update PDF metadata (Title, Author, Subject, Keywords) and save safely. */
+    PdfMeta {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        subject: Option<String>,
+        #[arg(long)]
+        keywords: Option<String>,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
+    },
+
+    /* Delete specific 1-based pages from a PDF and save safely. */
+    PdfDelete {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long)]
+        pages: String,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
+    },
+
+    /* Reorder PDF pages (e.g. --order 3,1,2) and save safely. */
+    PdfReorder {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        order: String,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
+    },
+
+    /* Stamp/watermark text onto a PDF and save safely. */
+    PdfStamp {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long)]
+        text: String,
+        #[arg(long, default_value_t = 50.0)]
+        x: f32,
+        #[arg(long, default_value_t = 780.0)]
+        y: f32,
+        #[arg(long, default_value_t = 18.0)]
+        font_size: f32,
+        #[arg(long)]
+        pages: Option<String>,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
+    },
+
+    /* Format-preserving find and replace inside a .docx file with safe atomic save. */
+    DocxReplace {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        find: String,
+        #[arg(long)]
+        replace: String,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
     },
 
     /* Convert an image between formats (e.g. png -> jpg, webp -> png). */
@@ -296,6 +376,94 @@ fn main() {
                 println!("Saved rotated PDF: {}", output.display());
             })
         }
+        Commands::PdfMeta {
+            input,
+            output,
+            title,
+            author,
+            subject,
+            keywords,
+            backup,
+        } => {
+            let meta = PdfMetadataUpdate {
+                title,
+                author,
+                subject,
+                keywords,
+            };
+            pdf_set_metadata(&input, &output, &meta, backup).map(|_| {
+                println!("Safely saved PDF metadata to {}", output.display());
+            })
+        }
+        Commands::PdfDelete {
+            input,
+            output,
+            pages,
+            backup,
+        } => {
+            let list: Vec<u32> = pages
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u32>().ok())
+                .collect();
+            pdf_delete_pages(&input, &output, &list, backup).map(|_| {
+                println!("Deleted pages and safely saved {}", output.display());
+            })
+        }
+        Commands::PdfReorder {
+            input,
+            output,
+            order,
+            backup,
+        } => {
+            let list: Vec<u32> = order
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u32>().ok())
+                .collect();
+            pdf_reorder_pages(&input, &output, &list, backup).map(|_| {
+                println!("Reordered pages and safely saved {}", output.display());
+            })
+        }
+        Commands::PdfStamp {
+            input,
+            output,
+            text,
+            x,
+            y,
+            font_size,
+            pages,
+            backup,
+        } => {
+            let page_list: Option<Vec<u32>> = pages.map(|s| {
+                s.split(',')
+                    .filter_map(|p| p.trim().parse::<u32>().ok())
+                    .collect()
+            });
+            pdf_stamp_text(
+                &input,
+                &output,
+                &text,
+                x,
+                y,
+                font_size,
+                page_list.as_deref(),
+                backup,
+            )
+            .map(|_| {
+                println!("Stamped PDF and safely saved {}", output.display());
+            })
+        }
+        Commands::DocxReplace {
+            input,
+            output,
+            find,
+            replace,
+            backup,
+        } => docx_find_replace(&input, &output, &find, &replace, backup).map(|count| {
+            println!(
+                "Replaced {count} occurrence(s) and safely saved {}",
+                output.display()
+            );
+        }),
         Commands::ImgConvert { input, output } => convert_image(&input, &output).map(|_| {
             println!("Converted image: {}", output.display());
         }),

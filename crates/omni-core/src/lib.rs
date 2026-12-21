@@ -1,9 +1,11 @@
 pub mod data_tools;
+pub mod doc_editor;
 pub mod doc_pdf;
 pub mod image_pdf;
 pub mod image_tools;
 pub mod media;
 pub mod native;
+pub mod pdf_editor;
 pub mod pdf_tools;
 pub mod pdf_writer;
 pub mod settings;
