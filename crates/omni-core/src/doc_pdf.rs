@@ -96,3 +96,9 @@ pub fn text_to_pdf(input: &Path, output: &Path) -> Result<()> {
     std::fs::write(output, pdf_bytes)?;
     Ok(())
 }
+
+/* Extracts readable text from a .docx file for live previewing. */
+pub fn preview_docx_text(input: &Path) -> Result<String> {
+    let paragraphs = extract_docx_paragraphs(input)?;
+    Ok(paragraphs.join("\n"))
+}

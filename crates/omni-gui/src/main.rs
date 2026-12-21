@@ -5,7 +5,7 @@ use eframe::egui::{Color32, CornerRadius, FontId, Margin, RichText, Stroke, Text
 use omni_core::archive_tools::{compute_file_checksums, zip_create, zip_extract};
 use omni_core::data_tools::generate_qr_svg;
 use omni_core::doc_editor::docx_find_replace;
-use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
+use omni_core::doc_pdf::{docx_to_pdf, preview_docx_text, text_to_pdf};
 use omni_core::image_pdf::images_to_pdf_with_layout;
 use omni_core::image_tools::{
     image_to_ico, image_to_svg_code, IcoOptions, ResizeQuality, SvgMode, SvgOptions,
@@ -43,6 +43,7 @@ const ACCENT_HOVER: Color32 = Color32::from_rgb(37, 99, 235);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    Preview,
     ImagesToPdf,
     PdfTools,
     Editor,
@@ -100,6 +101,13 @@ struct OmniGuiApp {
     edit_docx_find: String,
     edit_docx_replace: String,
     edit_create_backup: bool,
+
+    /* File Previewer */
+    preview_path: Option<PathBuf>,
+    preview_meta: String,
+    preview_text: String,
+    preview_texture: Option<egui::TextureHandle>,
+    preview_dims: Option<(u32, u32)>,
 }
 
 impl OmniGuiApp {
@@ -149,6 +157,11 @@ impl OmniGuiApp {
             edit_docx_find: String::new(),
             edit_docx_replace: String::new(),
             edit_create_backup: true,
+            preview_path: None,
+            preview_meta: String::new(),
+            preview_text: String::new(),
+            preview_texture: None,
+            preview_dims: None,
         }
     }
 }
@@ -263,6 +276,7 @@ impl eframe::App for OmniGuiApp {
                 ui.add_space(8.0);
 
                 let nav = [
+                    (Tab::Preview, "File Preview"),
                     (Tab::ImagesToPdf, "Images  ->  1 PDF"),
                     (Tab::PdfTools, "PDF Split & Merge"),
                     (Tab::Editor, "PDF & Doc Editor"),
@@ -336,6 +350,7 @@ impl eframe::App for OmniGuiApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.set_max_width(860.0);
                     match self.tab {
+                        Tab::Preview => self.ui_preview(ctx, ui),
                         Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
                         Tab::PdfTools => self.ui_pdf_tools(ui),
                         Tab::Editor => self.ui_editor(ui),
@@ -355,6 +370,104 @@ impl eframe::App for OmniGuiApp {
 }
 
 impl OmniGuiApp {
+    fn load_preview(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.preview_texture = None;
+        self.preview_dims = None;
+        self.preview_text.clear();
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        let analysis = analyze_file(&path).ok();
+        let fmt_label = analysis
+            .as_ref()
+            .map(|a| format!("{} ({} bytes, entropy {:.2})", a.format.to_uppercase(), a.size_bytes, a.entropy))
+            .unwrap_or_else(|| "Unknown".to_string());
+
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "ico") {
+            match image::open(&path) {
+                Ok(img) => {
+                    let rgba = img.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                        [w as usize, h as usize],
+                        rgba.as_raw(),
+                    );
+                    let tex = ctx.load_texture("omni_preview", color_img, egui::TextureOptions::LINEAR);
+                    self.preview_texture = Some(tex);
+                    self.preview_dims = Some((w, h));
+                    self.preview_meta = format!("{fmt_label} • {w}×{h} px");
+                }
+                Err(e) => self.preview_text = format!("Image preview error: {e}"),
+            }
+        } else if ext == "pdf" {
+            match pdf_info(&path) {
+                Ok(info) => {
+                    self.preview_meta = format!("{fmt_label} • PDF {} • {} page(s)", info.version, info.page_count);
+                    let tmp_txt = std::env::temp_dir().join("omni_preview_pdf.txt");
+                    if let Ok(txt) = omni_core::pdf_tools::pdf_extract_text(&path, &tmp_txt) {
+                        self.preview_text = txt.chars().take(4000).collect();
+                        let _ = std::fs::remove_file(tmp_txt);
+                    } else {
+                        self.preview_text = "(No extractable text stream — likely scanned/image PDF)".into();
+                    }
+                }
+                Err(e) => self.preview_text = format!("PDF preview error: {e}"),
+            }
+        } else if ext == "docx" {
+            self.preview_meta = format!("{fmt_label} • Word Document");
+            match preview_docx_text(&path) {
+                Ok(txt) => self.preview_text = txt.chars().take(4000).collect(),
+                Err(e) => self.preview_text = format!("DOCX preview error: {e}"),
+            }
+        } else {
+            self.preview_meta = fmt_label;
+            match std::fs::read_to_string(&path) {
+                Ok(txt) => self.preview_text = txt.chars().take(4000).collect(),
+                Err(_) => self.preview_text = "(Binary file — use C++20 Inspector for detailed header/entropy analysis)".into(),
+            }
+        }
+
+        self.status = format!("Previewing {}", path.display());
+        self.preview_path = Some(path);
+    }
+
+    fn ui_preview(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.heading("File Preview");
+        ui.label(RichText::new("Preview supported images, PDFs, DOCX, Markdown, JSON, CSV, and SVG files.").weak());
+        ui.add_space(12.0);
+
+        card_frame(self.settings.theme).show(ui, |ui| {
+            if primary_button(ui, "Open File to Preview").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    self.load_preview(ctx, p);
+                }
+            }
+
+            if let Some(ref p) = self.preview_path {
+                ui.add_space(8.0);
+                ui.label(RichText::new(p.display().to_string()).strong());
+                ui.label(RichText::new(&self.preview_meta).weak());
+                ui.separator();
+            }
+
+            if let Some(ref tex) = self.preview_texture {
+                let (w, h) = self.preview_dims.unwrap_or((400, 300));
+                let max_w = 760.0_f32;
+                let max_h = 440.0_f32;
+                let scale = (max_w / w as f32).min(max_h / h as f32).min(1.0);
+                ui.image((tex.id(), Vec2::new(w as f32 * scale, h as f32 * scale)));
+            } else if !self.preview_text.is_empty() {
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    ui.code(&self.preview_text);
+                });
+            }
+        });
+    }
+
     fn ui_images_to_pdf(&mut self, ui: &mut egui::Ui) {
         ui.heading("Multiple Images -> 1 PDF");
         ui.label(RichText::new("Combine JPEG, PNG, WebP, BMP, or TIFF images into one configurable PDF.").weak());
