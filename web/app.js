@@ -72,6 +72,36 @@ document.getElementById("btn-vid2aud").addEventListener("click", async () => {
   setStatus("Audio extracted.");
 });
 
+document.getElementById("btn-img2ico").addEventListener("click", async () => {
+  const file = document.getElementById("ico-file").files[0];
+  if (!file) return setStatus("Select an image for ICO conversion.");
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("sizes", document.getElementById("ico-sizes").value);
+  fd.append("quality", document.getElementById("ico-quality").value);
+  setStatus("Generating multi-size ICO...");
+  const res = await fetch("/api/img2ico", { method: "POST", body: fd });
+  if (!res.ok) return setStatus(`Error: ${await res.text()}`);
+  downloadBlob(await res.blob(), "icon.ico");
+  setStatus("ICO downloaded.");
+});
+
+document.getElementById("btn-img2svg").addEventListener("click", async () => {
+  const file = document.getElementById("svg-file").files[0];
+  if (!file) return setStatus("Select an image for SVG conversion.");
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("mode", document.getElementById("svg-mode").value);
+  fd.append("max_width", document.getElementById("svg-width").value);
+  setStatus("Generating SVG code...");
+  const res = await fetch("/api/img2svg", { method: "POST", body: fd });
+  const text = await res.text();
+  if (!res.ok) return setStatus(`Error: ${text}`);
+  document.getElementById("svg-out").textContent = text.slice(0, 4000);
+  downloadBlob(new Blob([text], { type: "image/svg+xml" }), "converted.svg");
+  setStatus("SVG code generated and downloaded.");
+});
+
 document.getElementById("btn-inspect").addEventListener("click", async () => {
   const file = document.getElementById("inspect-file").files[0];
   if (!file) return setStatus("Select a file to inspect.");

@@ -63,6 +63,36 @@
     </section>
 
     <section class="card">
+      <h2>Image &rarr; Multi-Size ICO</h2>
+      <p>Generate a Windows/favicon .ico with multiple resolutions and quality control.</p>
+      <input type="file" id="ico-file" accept="image/*" />
+      <div class="row">
+        <input type="text" id="ico-sizes" value="16,32,48,64,128,256" placeholder="Sizes (e.g. 16,32,48,256)" />
+        <select id="ico-quality">
+          <option value="high" selected>High (Lanczos3)</option>
+          <option value="balanced">Balanced (Triangle)</option>
+          <option value="fast">Fast (Nearest)</option>
+        </select>
+      </div>
+      <button id="btn-img2ico">Generate ICO</button>
+    </section>
+
+    <section class="card">
+      <h2>Image &rarr; SVG Code</h2>
+      <p>Convert an image into standalone SVG vector markup or embedded SVG.</p>
+      <input type="file" id="svg-file" accept="image/*" />
+      <div class="row">
+        <select id="svg-mode">
+          <option value="vector" selected>Vector (&lt;rect&gt;)</option>
+          <option value="embed">Embed (Data URI)</option>
+        </select>
+        <input type="number" id="svg-width" value="96" min="8" max="256" placeholder="Max width" />
+      </div>
+      <button id="btn-img2svg">Convert to SVG</button>
+      <pre id="svg-out"></pre>
+    </section>
+
+    <section class="card">
       <h2>C++20 File Inspector</h2>
       <p>Fast magic-byte detection, truncation check, and Shannon entropy.</p>
       <input type="file" id="inspect-file" />

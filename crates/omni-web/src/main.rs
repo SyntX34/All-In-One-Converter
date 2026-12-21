@@ -5,6 +5,9 @@ use axum::routing::{get, post};
 use axum::Router;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::images_to_pdf;
+use omni_core::image_tools::{
+    image_to_ico, image_to_svg_code, IcoOptions, ResizeQuality, SvgMode, SvgOptions,
+};
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::analyze_bytes;
 use omni_core::sysinfo_probe::collect_hardware_info;
@@ -221,12 +224,142 @@ async fn api_vid2aud(mut multipart: Multipart) -> Response {
     }
 }
 
+async fn api_img2ico(mut multipart: Multipart) -> Response {
+    let mut in_path: Option<PathBuf> = None;
+    let mut sizes_str = "16,32,48,64,128,256".to_string();
+    let mut quality_str = "high".to_string();
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "sizes" {
+            if let Ok(v) = field.text().await {
+                sizes_str = v;
+            }
+        } else if name == "quality" {
+            if let Ok(v) = field.text().await {
+                quality_str = v;
+            }
+        } else if name == "file" {
+            let ext = field
+                .file_name()
+                .and_then(|n| n.rsplit('.').next())
+                .unwrap_or("png")
+                .to_string();
+            if let Ok(bytes) = field.bytes().await {
+                let p = unique_temp_path("ico_in", &ext);
+                if std::fs::write(&p, &bytes).is_ok() {
+                    in_path = Some(p);
+                }
+            }
+        }
+    }
+
+    let Some(src) = in_path else {
+        return (StatusCode::BAD_REQUEST, "No image uploaded").into_response();
+    };
+
+    let sizes: Vec<u32> = sizes_str
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u32>().ok())
+        .collect();
+    let opts = IcoOptions {
+        sizes: if sizes.is_empty() {
+            vec![16, 32, 48, 64, 128, 256]
+        } else {
+            sizes
+        },
+        quality: ResizeQuality::from_str_loose(&quality_str),
+    };
+
+    let out_ico = unique_temp_path("ico_out", "ico");
+    let res = image_to_ico(&src, &out_ico, &opts);
+    let _ = std::fs::remove_file(&src);
+
+    match res.and_then(|_| std::fs::read(&out_ico).map_err(omni_core::OmniError::Io)) {
+        Ok(ico_bytes) => {
+            let _ = std::fs::remove_file(&out_ico);
+            (
+                [
+                    (header::CONTENT_TYPE, "image/x-icon"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"icon.ico\"",
+                    ),
+                ],
+                ico_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&out_ico);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+async fn api_img2svg(mut multipart: Multipart) -> Response {
+    let mut in_path: Option<PathBuf> = None;
+    let mut mode_str = "vector".to_string();
+    let mut max_width: u32 = 96;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "mode" {
+            if let Ok(v) = field.text().await {
+                mode_str = v;
+            }
+        } else if name == "max_width" {
+            if let Ok(v) = field.text().await {
+                if let Ok(w) = v.trim().parse::<u32>() {
+                    max_width = w;
+                }
+            }
+        } else if name == "file" {
+            let ext = field
+                .file_name()
+                .and_then(|n| n.rsplit('.').next())
+                .unwrap_or("png")
+                .to_string();
+            if let Ok(bytes) = field.bytes().await {
+                let p = unique_temp_path("svg_in", &ext);
+                if std::fs::write(&p, &bytes).is_ok() {
+                    in_path = Some(p);
+                }
+            }
+        }
+    }
+
+    let Some(src) = in_path else {
+        return (StatusCode::BAD_REQUEST, "No image uploaded").into_response();
+    };
+
+    let opts = SvgOptions {
+        mode: if mode_str.eq_ignore_ascii_case("embed") {
+            SvgMode::Embed
+        } else {
+            SvgMode::Vector
+        },
+        max_width,
+        color_step: 16,
+    };
+
+    let res = image_to_svg_code(&src, &opts);
+    let _ = std::fs::remove_file(&src);
+
+    match res {
+        Ok(svg) => ([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let app = Router::new()
         .route("/api/sysinfo", get(api_sysinfo))
         .route("/api/inspect", post(api_inspect))
         .route("/api/img2pdf", post(api_img2pdf))
+        .route("/api/img2ico", post(api_img2ico))
+        .route("/api/img2svg", post(api_img2svg))
         .route("/api/doc2pdf", post(api_doc2pdf))
         .route("/api/vid2aud", post(api_vid2aud))
         .fallback_service(ServeDir::new("web"))
