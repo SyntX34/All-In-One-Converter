@@ -5,13 +5,13 @@
   #define MyAppVersion "0.1.0"
 #endif
 #ifndef MyVariant
-  #define MyVariant "Web"
+  #define MyVariant "GUI"
 #endif
 #ifndef MyArch
   #define MyArch "x64"
 #endif
 #ifndef MyAppExeName
-  #define MyAppExeName "omni-web.exe"
+  #define MyAppExeName "omni-gui.exe"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\..\dist\stage-web-x64"

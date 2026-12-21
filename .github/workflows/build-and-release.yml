@@ -98,24 +98,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stageCli, $stageWeb, $out | Out-Null
 
           $cliBin = "target/$target/release/omni-cli.exe"
+          $guiBin = "target/$target/release/omni-gui.exe"
           $webBin = "target/$target/release/omni-web.exe"
 
           Copy-Item $cliBin -Destination $stageCli -Force
           Copy-Item README.md, LICENSE, NOTICE -Destination $stageCli -Force
 
-          Copy-Item $webBin, $cliBin -Destination $stageWeb -Force
+          Copy-Item $guiBin, $webBin, $cliBin -Destination $stageWeb -Force
           Copy-Item -Recurse web -Destination "$stageWeb/web" -Force
           Copy-Item README.md, LICENSE, NOTICE -Destination $stageWeb -Force
 
           # 1. Portable ZIPs
           Compress-Archive -Path "$stageCli\*" -DestinationPath "$out\OmniConvert-CLI-$ver-windows-$arch.zip" -Force
-          Compress-Archive -Path "$stageWeb\*" -DestinationPath "$out\OmniConvert-Web-$ver-windows-$arch.zip" -Force
+          Compress-Archive -Path "$stageWeb\*" -DestinationPath "$out\OmniConvert-GUI-$ver-windows-$arch.zip" -Force
 
           # 2. Inno Setup EXE installers
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
             & $iscc "/DMyAppVersion=$ver" "/DMyVariant=CLI" "/DMyArch=$arch" "/DMyAppExeName=omni-cli.exe" "/DMySourceDir=..\..\$stageCli" "/DMyOutputDir=..\..\$out" "installer\windows\OmniConvert.iss"
-            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=Web" "/DMyArch=$arch" "/DMyAppExeName=omni-web.exe" "/DMySourceDir=..\..\$stageWeb" "/DMyOutputDir=..\..\$out" "installer\windows\OmniConvert.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=GUI" "/DMyArch=$arch" "/DMyAppExeName=omni-gui.exe" "/DMySourceDir=..\..\$stageWeb" "/DMyOutputDir=..\..\$out" "installer\windows\OmniConvert.iss"
           }
 
       - name: "Package Linux (CLI & Web - tar.gz)"
@@ -131,10 +132,10 @@ jobs:
           cp README.md LICENSE NOTICE "dist/stage-cli-${ARCH}/"
           tar -czf "dist/out-${ARCH}/OmniConvert-CLI-${VER}-linux-${ARCH}.tar.gz" -C "dist/stage-cli-${ARCH}" .
 
-          cp "target/${TARGET}/release/omni-cli" "target/${TARGET}/release/omni-web" "dist/stage-web-${ARCH}/"
+          cp "target/${TARGET}/release/omni-cli" "target/${TARGET}/release/omni-gui" "target/${TARGET}/release/omni-web" "dist/stage-web-${ARCH}/"
           cp -r web "dist/stage-web-${ARCH}/web"
           cp README.md LICENSE NOTICE packaging/linux/omniconvert.service "dist/stage-web-${ARCH}/"
-          tar -czf "dist/out-${ARCH}/OmniConvert-Web-${VER}-linux-${ARCH}.tar.gz" -C "dist/stage-web-${ARCH}" .
+          tar -czf "dist/out-${ARCH}/OmniConvert-GUI-${VER}-linux-${ARCH}.tar.gz" -C "dist/stage-web-${ARCH}" .
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

@@ -6,6 +6,7 @@ pub mod media;
 pub mod native;
 pub mod pdf_tools;
 pub mod pdf_writer;
+pub mod settings;
 pub mod sysinfo_probe;
 
 use thiserror::Error;

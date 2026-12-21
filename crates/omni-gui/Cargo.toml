@@ -1,0 +1,12 @@
+[package]
+name = "omni-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+omni-core = { path = "../omni-core" }
+eframe = "0.31"
+rfd = "0.15"
+serde_json = { workspace = true }
