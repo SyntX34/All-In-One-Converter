@@ -1,0 +1,11 @@
+[Unit]
+Description=OmniConvert Web Service (SyntX34)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/omni-web
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniConvert — by SyntX34</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>OmniConvert</h1>
+      <p class="subtitle">Rust + C++20 All-in-One Converter &bull; Created by <strong>SyntX34</strong></p>
+    </div>
+    <div id="hw-badges" class="badges">Loading hardware info...</div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2>Images &rarr; PDF</h2>
+      <p>Combine JPEG, PNG, WebP, BMP, or TIFF images into a single PDF.</p>
+      <input type="file" id="img-files" multiple accept="image/*" />
+      <button id="btn-img2pdf">Convert to PDF</button>
+    </section>
+
+    <section class="card">
+      <h2>Document &rarr; PDF</h2>
+      <p>Convert DOCX, TXT, or Markdown documents into PDF.</p>
+      <input type="file" id="doc-file" accept=".docx,.txt,.md" />
+      <button id="btn-doc2pdf">Convert to PDF</button>
+    </section>
+
+    <section class="card">
+      <h2>Video &rarr; Audio</h2>
+      <p>Extract audio with format, bitrate, and encoder control.</p>
+      <input type="file" id="vid-file" accept="video/*" />
+      <div class="row">
+        <select id="aud-format">
+          <option value="mp3">MP3</option>
+          <option value="aac">AAC</option>
+          <option value="m4a">M4A</option>
+          <option value="flac">FLAC</option>
+          <option value="wav">WAV</option>
+          <option value="ogg">OGG</option>
+          <option value="opus">OPUS</option>
+        </select>
+        <select id="aud-bitrate">
+          <option value="128k">128 kbps</option>
+          <option value="192k" selected>192 kbps</option>
+          <option value="256k">256 kbps</option>
+          <option value="320k">320 kbps</option>
+        </select>
+        <select id="aud-encoder">
+          <option value="auto">Auto Encoder</option>
+          <option value="libmp3lame">libmp3lame</option>
+          <option value="aac">aac</option>
+          <option value="flac">flac</option>
+          <option value="libopus">libopus</option>
+          <option value="libvorbis">libvorbis</option>
+        </select>
+      </div>
+      <button id="btn-vid2aud">Extract Audio</button>
+    </section>
+
+    <section class="card">
+      <h2>C++20 File Inspector</h2>
+      <p>Fast magic-byte detection, truncation check, and Shannon entropy.</p>
+      <input type="file" id="inspect-file" />
+      <button id="btn-inspect">Analyze File</button>
+      <pre id="inspect-out"></pre>
+    </section>
+  </main>
+
+  <footer>
+    <span>Apache-2.0 License &bull; Original Author: SyntX34</span>
+    <span id="status">Ready</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Workspace (Debug)",
+      "type": "shell",
+      "command": "cargo build --workspace",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Build Workspace (Release)",
+      "type": "shell",
+      "command": "cargo build --workspace --release",
+      "group": "build",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Run Tests",
+      "type": "shell",
+      "command": "cargo test --workspace",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Run Web Server",
+      "type": "shell",
+      "command": "cargo run -p omni-web",
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

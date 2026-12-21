@@ -1,0 +1,241 @@
+use axum::extract::Multipart;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
+use omni_core::image_pdf::images_to_pdf;
+use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
+use omni_core::native::analyze_bytes;
+use omni_core::sysinfo_probe::collect_hardware_info;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower_http::cors::CorsLayer;
+use tower_http::services::ServeDir;
+
+fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("omni_{prefix}_{nanos}.{ext}"))
+}
+
+async fn api_sysinfo() -> impl IntoResponse {
+    Json(collect_hardware_info())
+}
+
+async fn api_inspect(mut multipart: Multipart) -> Response {
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if let Ok(bytes) = field.bytes().await {
+            return match analyze_bytes(&bytes) {
+                Ok(info) => Json(info).into_response(),
+                Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+            };
+        }
+    }
+    (StatusCode::BAD_REQUEST, "No file uploaded").into_response()
+}
+
+async fn api_img2pdf(mut multipart: Multipart) -> Response {
+    let mut temp_inputs = Vec::new();
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let ext = field
+            .file_name()
+            .and_then(|n| n.rsplit('.').next())
+            .unwrap_or("png")
+            .to_string();
+        if let Ok(bytes) = field.bytes().await {
+            let p = unique_temp_path("img", &ext);
+            if std::fs::write(&p, &bytes).is_ok() {
+                temp_inputs.push(p);
+            }
+        }
+    }
+
+    if temp_inputs.is_empty() {
+        return (StatusCode::BAD_REQUEST, "No images uploaded").into_response();
+    }
+
+    let out_pdf = unique_temp_path("out", "pdf");
+    let res = images_to_pdf(&temp_inputs, &out_pdf);
+    for p in &temp_inputs {
+        let _ = std::fs::remove_file(p);
+    }
+
+    match res.and_then(|_| std::fs::read(&out_pdf).map_err(omni_core::OmniError::Io)) {
+        Ok(pdf_bytes) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (
+                [
+                    (header::CONTENT_TYPE, "application/pdf"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"converted.pdf\"",
+                    ),
+                ],
+                pdf_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+async fn api_doc2pdf(mut multipart: Multipart) -> Response {
+    let mut uploaded: Option<(PathBuf, String)> = None;
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let ext = field
+            .file_name()
+            .and_then(|n| n.rsplit('.').next())
+            .unwrap_or("docx")
+            .to_ascii_lowercase();
+        if let Ok(bytes) = field.bytes().await {
+            let p = unique_temp_path("doc", &ext);
+            if std::fs::write(&p, &bytes).is_ok() {
+                uploaded = Some((p, ext));
+                break;
+            }
+        }
+    }
+
+    let Some((in_path, ext)) = uploaded else {
+        return (StatusCode::BAD_REQUEST, "No document uploaded").into_response();
+    };
+
+    let out_pdf = unique_temp_path("doc_out", "pdf");
+    let res = if ext == "docx" {
+        docx_to_pdf(&in_path, &out_pdf, true)
+    } else {
+        text_to_pdf(&in_path, &out_pdf)
+    };
+    let _ = std::fs::remove_file(&in_path);
+
+    match res.and_then(|_| std::fs::read(&out_pdf).map_err(omni_core::OmniError::Io)) {
+        Ok(pdf_bytes) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (
+                [
+                    (header::CONTENT_TYPE, "application/pdf"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"document.pdf\"",
+                    ),
+                ],
+                pdf_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&out_pdf);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+async fn api_vid2aud(mut multipart: Multipart) -> Response {
+    let mut in_path: Option<PathBuf> = None;
+    let mut format_str = "mp3".to_string();
+    let mut bitrate = "192k".to_string();
+    let mut encoder: Option<String> = None;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "format" {
+            if let Ok(v) = field.text().await {
+                format_str = v;
+            }
+        } else if name == "bitrate" {
+            if let Ok(v) = field.text().await {
+                bitrate = v;
+            }
+        } else if name == "encoder" {
+            if let Ok(v) = field.text().await {
+                if !v.trim().is_empty() && v != "auto" {
+                    encoder = Some(v);
+                }
+            }
+        } else if name == "file" {
+            let ext = field
+                .file_name()
+                .and_then(|n| n.rsplit('.').next())
+                .unwrap_or("mp4")
+                .to_string();
+            if let Ok(bytes) = field.bytes().await {
+                let p = unique_temp_path("vid", &ext);
+                if std::fs::write(&p, &bytes).is_ok() {
+                    in_path = Some(p);
+                }
+            }
+        }
+    }
+
+    let Some(video_path) = in_path else {
+        return (StatusCode::BAD_REQUEST, "No video uploaded").into_response();
+    };
+
+    let fmt = match AudioFormat::from_str_loose(&format_str) {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = std::fs::remove_file(&video_path);
+            return (StatusCode::BAD_REQUEST, e.to_string()).into_response();
+        }
+    };
+
+    let out_audio = unique_temp_path("aud_out", fmt.extension());
+    let opts = AudioOptions {
+        format: fmt,
+        bitrate: Some(bitrate),
+        sample_rate: Some(44100),
+        channels: Some(2),
+        encoder,
+    };
+
+    let res = video_to_audio(&video_path, &out_audio, &opts);
+    let _ = std::fs::remove_file(&video_path);
+
+    match res.and_then(|p| {
+        let data = std::fs::read(&p)?;
+        let _ = std::fs::remove_file(&p);
+        Ok(data)
+    }) {
+        Ok(audio_bytes) => {
+            let disp = format!("attachment; filename=\"audio.{}\"", fmt.extension());
+            (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                    (header::CONTENT_DISPOSITION, disp),
+                ],
+                audio_bytes,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&out_audio);
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new()
+        .route("/api/sysinfo", get(api_sysinfo))
+        .route("/api/inspect", post(api_inspect))
+        .route("/api/img2pdf", post(api_img2pdf))
+        .route("/api/doc2pdf", post(api_doc2pdf))
+        .route("/api/vid2aud", post(api_vid2aud))
+        .fallback_service(ServeDir::new("web"))
+        .layer(CorsLayer::permissive());
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], 8080));
+    println!("OmniConvert Web UI running at http://{addr}");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("Failed to bind port 8080");
+    axum::serve(listener, app).await.expect("Server error");
+}

@@ -1,0 +1,257 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [ main, master, dev ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      custom_tag:
+        description: "Optional custom release tag override"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            arch: x64
+            target: x86_64-pc-windows-msvc
+            cross: false
+          - name: windows-x86
+            os: windows-latest
+            arch: x86
+            target: i686-pc-windows-msvc
+            cross: true
+          - name: linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            cross: false
+          - name: linux-x86
+            os: ubuntu-latest
+            arch: x86
+            target: i686-unknown-linux-gnu
+            cross: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          VER=$(tr -d ' \r\n' < version.txt)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install 32-bit Linux toolchain
+        if: runner.os == 'Linux' && matrix.cross
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib g++-multilib
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - name: Cache Cargo registry and build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build workspace (Release)
+        run: cargo build --workspace --release --target ${{ matrix.target }}
+
+      - name: Run tests
+        if: "!matrix.cross"
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Run Clippy
+        if: "!matrix.cross"
+        run: cargo clippy --workspace --all-targets --target ${{ matrix.target }}
+
+      - name: "Package Windows (CLI & Web - zip, exe)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $arch = "${{ matrix.arch }}"
+          $target = "${{ matrix.target }}"
+          $stageCli = "dist/stage-cli-$arch"
+          $stageWeb = "dist/stage-web-$arch"
+          $out = "dist/out-$arch"
+          New-Item -ItemType Directory -Force -Path $stageCli, $stageWeb, $out | Out-Null
+
+          $cliBin = "target/$target/release/omni-cli.exe"
+          $webBin = "target/$target/release/omni-web.exe"
+
+          Copy-Item $cliBin -Destination $stageCli -Force
+          Copy-Item README.md, LICENSE, NOTICE -Destination $stageCli -Force
+
+          Copy-Item $webBin, $cliBin -Destination $stageWeb -Force
+          Copy-Item -Recurse web -Destination "$stageWeb/web" -Force
+          Copy-Item README.md, LICENSE, NOTICE -Destination $stageWeb -Force
+
+          # 1. Portable ZIPs
+          Compress-Archive -Path "$stageCli\*" -DestinationPath "$out\OmniConvert-CLI-$ver-windows-$arch.zip" -Force
+          Compress-Archive -Path "$stageWeb\*" -DestinationPath "$out\OmniConvert-Web-$ver-windows-$arch.zip" -Force
+
+          # 2. Inno Setup EXE installers
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=CLI" "/DMyArch=$arch" "/DMyAppExeName=omni-cli.exe" "/DMySourceDir=..\..\$stageCli" "/DMyOutputDir=..\..\$out" "installer\windows\OmniConvert.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=Web" "/DMyArch=$arch" "/DMyAppExeName=omni-web.exe" "/DMySourceDir=..\..\$stageWeb" "/DMyOutputDir=..\..\$out" "installer\windows\OmniConvert.iss"
+          }
+
+      - name: "Package Linux (CLI & Web - tar.gz)"
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          TARGET="${{ matrix.target }}"
+          mkdir -p "dist/stage-cli-${ARCH}" "dist/stage-web-${ARCH}" "dist/out-${ARCH}"
+
+          cp "target/${TARGET}/release/omni-cli" "dist/stage-cli-${ARCH}/"
+          cp README.md LICENSE NOTICE "dist/stage-cli-${ARCH}/"
+          tar -czf "dist/out-${ARCH}/OmniConvert-CLI-${VER}-linux-${ARCH}.tar.gz" -C "dist/stage-cli-${ARCH}" .
+
+          cp "target/${TARGET}/release/omni-cli" "target/${TARGET}/release/omni-web" "dist/stage-web-${ARCH}/"
+          cp -r web "dist/stage-web-${ARCH}/web"
+          cp README.md LICENSE NOTICE packaging/linux/omniconvert.service "dist/stage-web-${ARCH}/"
+          tar -czf "dist/out-${ARCH}/OmniConvert-Web-${VER}-linux-${ARCH}.tar.gz" -C "dist/stage-web-${ARCH}" .
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: dist/out-*/*
+
+  release:
+    name: Create GitHub Release
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded_artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          mkdir -p release_assets
+          find downloaded_artifacts -type f -exec cp {} release_assets/ \;
+          cd release_assets
+          for f in *; do
+            [ -f "$f" ] && sha256sum "$f" > "${f}.sha256"
+          done
+          ls -la
+
+      - name: Determine Release Tag
+        id: version_step
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.custom_tag }}" ]; then
+            FINAL_TAG="${{ github.event.inputs.custom_tag }}"
+            IS_PRERELEASE="false"
+          else
+            BASE_VER=$(tr -d ' \r\n' < version.txt)
+            BASE_TAG="v${BASE_VER}"
+            git fetch --tags
+
+            if ! git rev-parse "$BASE_TAG" >/dev/null 2>&1; then
+              FINAL_TAG="$BASE_TAG"
+              IS_PRERELEASE="false"
+            else
+              COUNT=1
+              while git rev-parse "${BASE_TAG}-prerelease.${COUNT}" >/dev/null 2>&1; do
+                COUNT=$((COUNT + 1))
+              done
+              FINAL_TAG="${BASE_TAG}-prerelease.${COUNT}"
+              IS_PRERELEASE="true"
+            fi
+          fi
+
+          echo "tag=$FINAL_TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Changelog
+        id: changelog
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          RANGE="${PREV_TAG:+${PREV_TAG}..}HEAD"
+          REPO="${{ github.repository }}"
+
+          mapfile -t COMMITS < <(git log "$RANGE" --format="%H")
+
+          {
+            echo "## Changes in this Release"
+            echo ""
+            for full in "${COMMITS[@]}"; do
+              [ -z "$full" ] && continue
+              short=$(git rev-parse --short "$full")
+              subject=$(git show -s --format="%s" "$full")
+              author_name=$(git show -s --format="%an" "$full")
+
+              login=$(gh api "repos/${REPO}/commits/${full}" --jq '.author.login // empty' </dev/null 2>/dev/null || true)
+              if [ -n "$login" ]; then
+                author_link="[@${login}](https://github.com/${login})"
+              else
+                author_link="${author_name}"
+              fi
+
+              echo "* ${subject} ([${short}](https://github.com/${REPO}/commit/${full})) by ${author_link}"
+
+              body=$(git show -s --format="%b" "$full")
+              if [ -n "$body" ]; then
+                while IFS= read -r line; do
+                  trimmed=$(echo "$line" | sed 's/^[[:space:]]*//')
+                  if [[ "$trimmed" == "- "* || "$trimmed" == "* "* ]]; then
+                    echo "    * ${trimmed:2}"
+                  fi
+                done <<< "$body"
+              fi
+            done
+
+            if [ -n "$PREV_TAG" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${PREV_TAG}...${{ steps.version_step.outputs.tag }}"
+            fi
+          } > release_notes.md
+          cat release_notes.md
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version_step.outputs.tag }}
+          name: OmniConvert ${{ steps.version_step.outputs.tag }}
+          body_path: release_notes.md
+          prerelease: ${{ steps.version_step.outputs.prerelease == 'true' }}
+          files: release_assets/*

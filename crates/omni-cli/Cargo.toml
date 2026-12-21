@@ -1,0 +1,11 @@
+[package]
+name = "omni-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+omni-core = { path = "../omni-core" }
+clap = { version = "4", features = ["derive"] }
+serde_json = { workspace = true }

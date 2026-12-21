@@ -1,0 +1,89 @@
+const statusEl = document.getElementById("status");
+
+function setStatus(msg) {
+  statusEl.textContent = msg;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function loadSysinfo() {
+  try {
+    const res = await fetch("/api/sysinfo");
+    const hw = await res.json();
+    const badges = document.getElementById("hw-badges");
+    badges.innerHTML = [
+      `${hw.os_name} (${hw.architecture} / ${hw.pointer_width_bits}-bit)`,
+      `${hw.cpu_brand} (${hw.physical_cores}C/${hw.logical_cores}T)`,
+      `RAM: ${hw.available_ram_mb}/${hw.total_ram_mb} MB`,
+      `GPU: ${(hw.gpus || []).join(", ")}`,
+      `FFmpeg: ${hw.ffmpeg_available ? "OK" : "Missing"}`
+    ].map((t) => `<span class="badge">${t}</span>`).join("");
+  } catch (err) {
+    document.getElementById("hw-badges").textContent = "Hardware info unavailable";
+  }
+}
+
+document.getElementById("btn-img2pdf").addEventListener("click", async () => {
+  const files = document.getElementById("img-files").files;
+  if (!files.length) return setStatus("Select at least one image.");
+  const fd = new FormData();
+  for (const f of files) fd.append("file", f);
+  setStatus("Converting images to PDF...");
+  const res = await fetch("/api/img2pdf", { method: "POST", body: fd });
+  if (!res.ok) return setStatus(`Error: ${await res.text()}`);
+  downloadBlob(await res.blob(), "converted.pdf");
+  setStatus("PDF downloaded.");
+});
+
+document.getElementById("btn-doc2pdf").addEventListener("click", async () => {
+  const file = document.getElementById("doc-file").files[0];
+  if (!file) return setStatus("Select a document first.");
+  const fd = new FormData();
+  fd.append("file", file);
+  setStatus("Converting document to PDF...");
+  const res = await fetch("/api/doc2pdf", { method: "POST", body: fd });
+  if (!res.ok) return setStatus(`Error: ${await res.text()}`);
+  downloadBlob(await res.blob(), "document.pdf");
+  setStatus("Document PDF downloaded.");
+});
+
+document.getElementById("btn-vid2aud").addEventListener("click", async () => {
+  const file = document.getElementById("vid-file").files[0];
+  if (!file) return setStatus("Select a video file first.");
+  const format = document.getElementById("aud-format").value;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("format", format);
+  fd.append("bitrate", document.getElementById("aud-bitrate").value);
+  fd.append("encoder", document.getElementById("aud-encoder").value);
+  setStatus("Extracting audio via FFmpeg...");
+  const res = await fetch("/api/vid2aud", { method: "POST", body: fd });
+  if (!res.ok) return setStatus(`Error: ${await res.text()}`);
+  downloadBlob(await res.blob(), `audio.${format}`);
+  setStatus("Audio extracted.");
+});
+
+document.getElementById("btn-inspect").addEventListener("click", async () => {
+  const file = document.getElementById("inspect-file").files[0];
+  if (!file) return setStatus("Select a file to inspect.");
+  const fd = new FormData();
+  fd.append("file", file);
+  setStatus("Analyzing file in C++20...");
+  const res = await fetch("/api/inspect", { method: "POST", body: fd });
+  const text = await res.text();
+  document.getElementById("inspect-out").textContent = res.ok
+    ? JSON.stringify(JSON.parse(text), null, 2)
+    : `Error: ${text}`;
+  setStatus("Inspection complete.");
+});
+
+loadSysinfo();
