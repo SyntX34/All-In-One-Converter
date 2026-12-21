@@ -1,86 +1,241 @@
-# OmniConvert
+# OmniConvert (All-In-One Converter)
 
-An all-in-one, high-performance document, image, and media converter built with a **Rust + C++20** hybrid engine.
+A fast, memory-safe, cross-platform document, image, PDF, and media converter built with a **C++20 core engine** and a **Rust** orchestration/UI layer.
 
-- **Memory-safe core in Rust**: File I/O, image/PDF/document pipelines, hardware profiling, CLI, and Web server.
-- **High-speed C++20 native module**: Fast magic-byte file signature inspection, binary header analysis, and stream recovery via FFI.
-- **Cross-platform**: Windows and Linux, 32-bit (`i686`) and 64-bit (`x86_64`).
-- **Multiple interfaces**: CLI (`omni-cli`), Web UI (`omni-web`), and Desktop GUI (Tauri-ready shared frontend in `web/`).
+- **Original Author**: [SyntX34](https://github.com/SyntX34)
+- **Repository**: [SyntX34/All-In-One-Converter](https://github.com/SyntX34/All-In-One-Converter)
+- **License**: Apache-2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
+
+---
+
+## Architecture
+
+OmniConvert splits responsibilities cleanly between **C++20** and **Rust**:
+
+- **C++20 Native Core (`native/`)**: High-speed binary inspection (`omni_analyze_buffer`), JPEG stream recovery (`omni_recover_jpeg`), Base64 encoding (`omni_base64_encode`), RGBA-to-SVG vectorization (`omni_rgba_to_svg_vector`), and multi-resolution `.ico` container assembly (`omni_build_ico`).
+- **Rust Memory-Safe Layer (`crates/`)**: Manages buffer ownership across the FFI boundary, file I/O, PDF manipulation, FFmpeg/LibreOffice process execution, hardware probing, and all three user interfaces:
+  - `omni-gui` — Native desktop app for Windows & Linux (Dark / Light / Midnight themes, persistent settings, OS autostart).
+  - `omni-cli` — Scriptable command-line tool.
+  - `omni-web` — Local HTTP server + Web UI (`http://127.0.0.1:8080`).
+
+---
 
 ## Features
 
-- **Images to PDF**: Convert JPEG, JPG, PNG, WebP, BMP, and TIFF files (single or batch) into a clean PDF.
-- **Image to Image**: Fast format conversion across PNG, JPEG, WebP, BMP, TIFF, and ICO.
-- **Documents to PDF**:
-  - Native DOCX XML text/paragraph extraction and PDF rendering (zero external dependencies).
-  - Optional LibreOffice (`soffice --headless`) fallback for complex Word layouts.
-  - Plain text and Markdown to PDF.
-- **Video to Audio**: Extract audio from MP4, MKV, WebM, MOV, and AVI into `mp3`, `aac`, `flac`, `wav`, `ogg`, `opus`, or `m4a` with configurable bitrate/quality and encoder selection via FFmpeg.
-- **Hardware Detection**: Inspects CPU model, core/thread count, architecture (32/64-bit), RAM usage, OS details, and GPU devices.
-- **Fast File Analysis & Recovery (C++20)**: Magic-byte format detection, corruption/truncation checks, and header inspection.
+- **Multiple Images → 1 PDF**: Combine JPEG, JPG, PNG, WebP, BMP, and TIFF into a single PDF with configurable page size (`auto`, `a4`, `letter`), orientation (`portrait` / `landscape`), and margins.
+- **PDF Tools**:
+  - **Split 1 PDF → Multiple PDFs**: Every page, fixed chunk size (e.g., every 2 pages), or custom ranges (e.g., `1-3,4-6,8`).
+  - **Merge Multiple PDFs → 1 PDF**.
+  - **Rotate PDF Pages**: Rotate all or selected pages by 90°, 180°, or 270°.
+  - **PDF Info**: Inspect PDF version and page count.
+- **Image Tools**:
+  - **Image → Multi-Size ICO**: Generate a single `.ico` containing multiple resolutions (`16,32,48,64,128,256`) with selectable resampling quality (`fast`, `balanced`, `high`).
+  - **Image → SVG Code**: Convert images into standalone vectorized `<rect>` SVG markup or embedded Data-URI SVG.
+  - **Image Transform & Convert**: Format conversion, resize, rotate, grayscale, and JPEG quality control.
+- **Documents → PDF**:
+  - **DOCX → PDF**: Native XML parser (zero external deps) with optional LibreOffice (`soffice --headless`) fallback for complex Word layouts.
+  - **TXT / Markdown → PDF**.
+- **Video → Audio**: Extract audio from MP4, MKV, WebM, MOV, and AVI into `mp3`, `aac`, `m4a`, `flac`, `wav`, `ogg`, or `opus` with bitrate, sample rate, channel, and encoder selection via FFmpeg.
+- **Data & Dev Utilities**: File → Base64 Data URI (auto-MIME) and JSON ↔ CSV conversion.
+- **C++20 File Inspector & Recovery**: Magic-byte format detection, truncation check, Shannon entropy analysis, and JPEG EOI recovery.
+- **Hardware Detection**: Reports OS, architecture (32/64-bit), CPU model/cores/threads, RAM, GPU devices, and FFmpeg/LibreOffice availability.
+
+---
+
+## Where to Use OmniConvert
+
+- **Desktop App (`omni-gui`)**: Everyday offline document, PDF, image, and audio conversions on Windows and Linux with native file pickers, themes, and optional launch-at-login.
+- **CLI (`omni-cli`)**: Batch scripts, CI/CD pipelines, and server automation.
+- **Local Web UI (`omni-web`)**: Browser-based access on `localhost:8080` or over a local network.
+- **Supported Platforms**: Windows (`x64`, `x86` 32-bit) and Linux (`x86_64`, `i686` 32-bit).
+
+---
 
 ## Project Structure
 
 ```text
 .
-├── Cargo.toml                 # Rust workspace manifest
-├── version.txt                # Single source of truth for release version
-├── native/                    # C++20 binary analysis & recovery library
-│   ├── include/omni_native.h
-│   └── src/analyzer.cpp
+├── Cargo.toml                        # Rust workspace manifest
+├── version.txt                       # Single source of truth for release version
+├── native/                           # C++20 core engine
+│   ├── include/omni_native.h         # C ABI header
+│   └── src/
+│       ├── analyzer.cpp              # Magic-byte detection, entropy, JPEG recovery
+│       └── converters.cpp            # Base64, SVG vectorization, multi-size ICO
 ├── crates/
-│   ├── omni-core/             # Shared conversion engine, C++ FFI, hardware detection
-│   ├── omni-cli/              # Command-line interface
-│   └── omni-web/              # Axum HTTP server + REST API + embedded/static Web UI
-├── web/                       # Frontend UI (HTML/CSS/JS, reusable for Web & Tauri GUI)
-├── .vscode/                   # Shared editor settings, extensions, and tasks
-└── .github/workflows/         # CI (Windows/Linux 32/64-bit) & manual release workflow
+│   ├── omni-core/                    # Safe FFI bridge, PDF/doc/media/settings/hardware
+│   ├── omni-gui/                     # Native Windows & Linux desktop GUI (eframe)
+│   ├── omni-cli/                     # Command-line interface (clap)
+│   └── omni-web/                     # Axum HTTP server + REST API
+├── web/                              # Frontend HTML/CSS/JS served by omni-web
+├── resources/icons/                  # App icon (.png and multi-size .ico)
+├── installer/windows/OmniConvert.iss # Inno Setup 6 Windows installer script
+├── packaging/linux/                  # Linux systemd service unit
+├── .vscode/                          # Shared VS Code settings, extensions, and tasks
+└── .github/workflows/                # CI & manual-trigger release workflow
 ```
 
-## Quick Start
+---
+
+## How to Compile
 
 ### Prerequisites
 
-- **Rust** (stable toolchain, 1.80+)
-- **C++20 compiler** (`g++`, `clang++`, or MSVC)
-- **FFmpeg** (optional, required for Video-to-Audio conversion)
-- **LibreOffice** (optional, for high-fidelity DOCX-to-PDF fallback)
+- **Rust** (stable, 1.80+) via [rustup](https://rustup.rs/)
+- **C++20 Compiler**:
+  - **Windows**: Visual Studio Build Tools (MSVC) or MinGW-w64 (`g++`)
+  - **Linux**: `gcc`/`g++` (and `gcc-multilib g++-multilib` for 32-bit builds)
+- **Optional Runtime Tools**:
+  - **FFmpeg** on `PATH` (for Video → Audio)
+  - **LibreOffice** (`soffice`) on `PATH` (for high-fidelity DOCX → PDF fallback)
+  - **Inno Setup 6** (`ISCC.exe`) on Windows (to build `.exe` installers)
 
-### Build
+### Build Commands
 
 ```bash
+# Debug build (all binaries: omni-gui, omni-cli, omni-web)
+cargo build --workspace
+
+# Optimized release build
 cargo build --workspace --release
+
+# Build a single binary
+cargo build -p omni-gui --release
+cargo build -p omni-cli --release
+cargo build -p omni-web --release
 ```
 
-### CLI Usage
+### Cross-Compiling for 32-Bit
 
 ```bash
-# Show detected hardware (CPU, GPU, RAM, OS, arch)
-cargo run -p omni-cli -- sysinfo
+# Windows 32-bit
+rustup target add i686-pc-windows-msvc
+cargo build --workspace --release --target i686-pc-windows-msvc
 
-# Inspect a file using the C++20 native analyzer
-cargo run -p omni-cli -- inspect path/to/file.png
-
-# Convert images to PDF
-cargo run -p omni-cli -- img2pdf -o output.pdf image1.jpg image2.png
-
-# Convert DOCX to PDF
-cargo run -p omni-cli -- docx2pdf -i document.docx -o document.pdf
-
-# Extract audio from video
-cargo run -p omni-cli -- vid2aud -i video.mp4 -o audio.mp3 --format mp3 --bitrate 320k
+# Linux 32-bit (requires gcc-multilib g++-multilib)
+rustup target add i686-unknown-linux-gnu
+cargo build --workspace --release --target i686-unknown-linux-gnu
 ```
 
-### Web UI
+### Building the Windows Installer (Inno Setup 6)
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+  "/DMyAppVersion=0.1.0" `
+  "/DMyVariant=GUI" `
+  "/DMyArch=x64" `
+  "/DMyAppExeName=omni-gui.exe" `
+  "/DMySourceDir=..\..\dist\stage-web-x64" `
+  "/DMyOutputDir=..\..\dist\out-x64" `
+  "installer\windows\OmniConvert.iss"
+```
+
+---
+
+## How to Debug & Test
+
+### Run Unit Tests
 
 ```bash
-cargo run -p omni-web
+# Run all C++20 FFI and Rust core unit tests
+cargo test --workspace
+
+# Run with printed stdout/stderr
+cargo test --workspace -- --nocapture
 ```
 
-Then open `http://127.0.0.1:8080` in your browser.
+### Static Analysis & Linting
+
+```bash
+cargo clippy --workspace --all-targets
+```
+
+### Debugging Tips
+
+- **Backtraces**: Run with `RUST_BACKTRACE=1` (PowerShell: `$env:RUST_BACKTRACE=1; cargo run -p omni-cli -- ...`).
+- **C++20 Compiler Warnings**: `crates/omni-core/build.rs` compiles `native/src/*.cpp` with `-std=c++20` and warnings enabled. Any edits to `native/include/omni_native.h` or `native/src/*.cpp` automatically trigger a rebuild.
+- **VS Code**: Open the folder in VS Code and install the recommended extensions from `.vscode/extensions.json`. Use `Ctrl+Shift+B` to run the preconfigured build and test tasks in `.vscode/tasks.json`.
+
+---
+
+## How to Use
+
+### 1. Desktop GUI
+
+```bash
+cargo run -p omni-gui --release
+```
+
+Or launch `target\release\omni-gui.exe` (Windows) / `target/release/omni-gui` (Linux).
+
+### 2. Local Web UI
+
+```bash
+cargo run -p omni-web --release
+```
+
+Open `http://127.0.0.1:8080` in any browser.
+
+### 3. CLI Examples
+
+```bash
+# Hardware & environment detection
+omni-cli sysinfo
+
+# C++20 magic-byte & entropy file inspector
+omni-cli inspect photo.jpg
+
+# Recover a truncated JPEG stream
+omni-cli recover-jpeg -i broken.jpg -o fixed.jpg
+
+# Multiple images -> 1 PDF (A4, landscape, 24pt margin)
+omni-cli img2pdf -o album.pdf --page-size a4 --landscape --margin 24 img1.jpg img2.png
+
+# Split 1 multi-page PDF into multiple PDFs
+omni-cli pdf-split -i book.pdf -o ./pages --mode each
+omni-cli pdf-split -i book.pdf -o ./parts --chunk 5
+omni-cli pdf-split -i book.pdf -o ./ranges --ranges 1-3,4-6,10
+
+# Merge multiple PDFs -> 1 PDF
+omni-cli pdf-merge -o combined.pdf part1.pdf part2.pdf
+
+# Rotate PDF pages
+omni-cli pdf-rotate -i doc.pdf -o rotated.pdf -d 90 --pages 1,3
+
+# Image -> multi-size ICO
+omni-cli img2ico -i logo.png -o app.ico -s 16,32,48,64,128,256 -q high
+
+# Image -> SVG code
+omni-cli img2svg -i logo.png -o logo.svg --mode vector --max-width 96
+
+# DOCX or TXT/MD -> PDF
+omni-cli docx2pdf -i report.docx -o report.pdf
+omni-cli txt2pdf -i notes.md -o notes.pdf
+
+# Video -> Audio
+omni-cli vid2aud -i video.mp4 -o track.mp3 -f mp3 -b 320k
+
+# Base64 Data URI & JSON/CSV
+omni-cli base64 icon.png
+omni-cli json2csv -i data.json -o data.csv
+omni-cli csv2json -i data.csv -o data.json
+```
+
+---
+
+## Configuration & Startup Paths
+
+Settings are saved automatically from the GUI **Settings** tab:
+
+- **Windows**: `%APPDATA%\OmniConvert\config.json`
+  - Startup entry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\OmniConvert`
+- **Linux**: `~/.config/OmniConvert/config.json`
+  - Startup entry: `~/.config/autostart/omniconvert.desktop`
+
+---
 
 ## Author & License
 
-Created by **SyntX34**.
+Created and authored by **[SyntX34](https://github.com/SyntX34)**.
 
 Licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for full terms. Any redistribution or derivative work must retain attribution to **SyntX34**.
