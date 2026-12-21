@@ -11,7 +11,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["SyntX34"]
 license = "Apache-2.0"
-repository = "https://github.com/SyntX34/OmniConvert"
+repository = "https://github.com/SyntX34/All-In-One-Converter"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

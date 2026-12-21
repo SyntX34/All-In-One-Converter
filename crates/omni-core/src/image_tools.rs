@@ -69,31 +69,7 @@ pub fn image_to_ico(input: &Path, output: &Path, opts: &IcoOptions) -> Result<()
         frames.push((clamped, png_buf));
     }
 
-    let count = frames.len() as u16;
-    let mut ico = Vec::new();
-    /* ICONDIR header: reserved (0), type (1 = ICO), count */
-    ico.extend_from_slice(&0u16.to_le_bytes());
-    ico.extend_from_slice(&1u16.to_le_bytes());
-    ico.extend_from_slice(&count.to_le_bytes());
-
-    let mut offset: u32 = 6 + (frames.len() as u32) * 16;
-    for (sz, png_data) in &frames {
-        let dim_byte: u8 = if *sz >= 256 { 0 } else { *sz as u8 };
-        ico.push(dim_byte);
-        ico.push(dim_byte);
-        ico.push(0); /* color palette */
-        ico.push(0); /* reserved */
-        ico.extend_from_slice(&1u16.to_le_bytes()); /* color planes */
-        ico.extend_from_slice(&32u16.to_le_bytes()); /* bits per pixel */
-        ico.extend_from_slice(&(png_data.len() as u32).to_le_bytes());
-        ico.extend_from_slice(&offset.to_le_bytes());
-        offset += png_data.len() as u32;
-    }
-
-    for (_, png_data) in frames {
-        ico.extend_from_slice(&png_data);
-    }
-
+    let ico = crate::native::build_ico_native(&frames)?;
     std::fs::write(output, ico)?;
     Ok(())
 }
@@ -152,53 +128,7 @@ pub fn image_to_svg_code(input: &Path, opts: &SvgOptions) -> Result<String> {
             };
             let rgba = scaled.to_rgba8();
             let (w, h) = rgba.dimensions();
-            let step = opts.color_step.max(1);
-
-            let quant = |v: u8| -> u8 { ((v / step) * step).min(255) };
-
-            let mut svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" shape-rendering=\"crispEdges\">\n"
-            );
-
-            for y in 0..h {
-                let mut x = 0;
-                while x < w {
-                    let px = rgba.get_pixel(x, y);
-                    if px[3] < 16 {
-                        x += 1;
-                        continue;
-                    }
-                    let (r, g, b, a) = (quant(px[0]), quant(px[1]), quant(px[2]), px[3]);
-                    let mut run = 1u32;
-                    while x + run < w {
-                        let nx = rgba.get_pixel(x + run, y);
-                        if nx[3] >= 16
-                            && quant(nx[0]) == r
-                            && quant(nx[1]) == g
-                            && quant(nx[2]) == b
-                            && (nx[3] as i16 - a as i16).abs() < 16
-                        {
-                            run += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if a < 250 {
-                        let opacity = (a as f32) / 255.0;
-                        svg.push_str(&format!(
-                            "  <rect x=\"{x}\" y=\"{y}\" width=\"{run}\" height=\"1\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{opacity:.2}\"/>\n"
-                        ));
-                    } else {
-                        svg.push_str(&format!(
-                            "  <rect x=\"{x}\" y=\"{y}\" width=\"{run}\" height=\"1\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n"
-                        ));
-                    }
-                    x += run;
-                }
-            }
-
-            svg.push_str("</svg>\n");
-            Ok(svg)
+            crate::native::rgba_to_svg_native(rgba.as_raw(), w, h, opts.color_step)
         }
     }
 }

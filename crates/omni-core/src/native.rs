@@ -15,6 +15,13 @@ struct OmniFileAnalysisC {
     entropy: f64,
 }
 
+#[repr(C)]
+pub struct OmniIcoFrameC {
+    pub dimension: u32,
+    pub png_data: *const u8,
+    pub png_len: usize,
+}
+
 extern "C" {
     fn omni_analyze_buffer(data: *const u8, len: usize, out: *mut OmniFileAnalysisC) -> i32;
     fn omni_recover_jpeg(
@@ -24,6 +31,27 @@ extern "C" {
         out_cap: usize,
         out_len: *mut usize,
     ) -> i32;
+    fn omni_base64_encode(
+        data: *const u8,
+        len: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
+    fn omni_rgba_to_svg_vector(
+        rgba: *const u8,
+        width: u32,
+        height: u32,
+        color_step: u8,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
+    fn omni_build_ico(
+        frames: *const OmniIcoFrameC,
+        frame_count: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
+    fn omni_free_buffer(ptr: *mut u8);
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +128,68 @@ pub fn recover_jpeg_bytes(data: &[u8]) -> Result<Vec<u8>> {
 
     out.truncate(out_len);
     Ok(out)
+}
+
+/* Safely copies a C++-allocated buffer into a Rust Vec and frees the C++ allocation. */
+unsafe fn take_native_buffer(ptr: *mut u8, len: usize) -> Vec<u8> {
+    let slice = std::slice::from_raw_parts(ptr, len);
+    let owned = slice.to_vec();
+    omni_free_buffer(ptr);
+    owned
+}
+
+pub fn base64_encode_native(data: &[u8]) -> Result<String> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe { omni_base64_encode(data.as_ptr(), data.len(), &mut ptr, &mut len) };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!(
+            "omni_base64_encode failed with code {rc}"
+        )));
+    }
+    let bytes = unsafe { take_native_buffer(ptr, len) };
+    String::from_utf8(bytes).map_err(|e| OmniError::Native(e.to_string()))
+}
+
+pub fn rgba_to_svg_native(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    color_step: u8,
+) -> Result<String> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe {
+        omni_rgba_to_svg_vector(rgba.as_ptr(), width, height, color_step, &mut ptr, &mut len)
+    };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!(
+            "omni_rgba_to_svg_vector failed with code {rc}"
+        )));
+    }
+    let bytes = unsafe { take_native_buffer(ptr, len) };
+    String::from_utf8(bytes).map_err(|e| OmniError::Native(e.to_string()))
+}
+
+pub fn build_ico_native(frames: &[(u32, Vec<u8>)]) -> Result<Vec<u8>> {
+    let c_frames: Vec<OmniIcoFrameC> = frames
+        .iter()
+        .map(|(dim, buf)| OmniIcoFrameC {
+            dimension: *dim,
+            png_data: buf.as_ptr(),
+            png_len: buf.len(),
+        })
+        .collect();
+
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe { omni_build_ico(c_frames.as_ptr(), c_frames.len(), &mut ptr, &mut len) };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!(
+            "omni_build_ico failed with code {rc}"
+        )));
+    }
+    Ok(unsafe { take_native_buffer(ptr, len) })
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@
 
 #define MyAppName "OmniConvert"
 #define MyAppPublisher "SyntX34"
-#define MyAppURL "https://github.com/SyntX34/OmniConvert"
+#define MyAppURL "https://github.com/SyntX34/All-In-One-Converter"
 
 [Setup]
 AppId={{4A9E2C1F-8B34-4D72-A6E1-9F3C5B82E034}
@@ -40,6 +40,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#MyOutputDir}
 OutputBaseFilename=OmniConvertSetup-{#MyVariant}-{#MyAppVersion}-{#MyArch}
+SetupIconFile=..\..\resources\icons\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 LicenseFile=..\..\LICENSE
 Compression=lzma2
