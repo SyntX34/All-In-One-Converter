@@ -70,6 +70,65 @@ uint32_t omni_crc32(const uint8_t* data, size_t len);
 /* Computes FIPS 180-4 SHA-256 hex digest (64 hex chars + NUL) in C++20. */
 int omni_sha256_hex(const uint8_t* data, size_t len, char out_hex[65]);
 
+typedef struct OmniPdfImageFrame {
+    uint32_t width_px;
+    uint32_t height_px;
+    const uint8_t* zlib_rgb_data;
+    size_t zlib_rgb_len;
+} OmniPdfImageFrame;
+
+typedef struct OmniPdfLayout {
+    uint8_t page_size; /* 0=Auto, 1=A4, 2=Letter, 3=Legal, 4=A5 */
+    uint8_t fit_mode;  /* 0=Cover, 1=Contain, 2=Stretch */
+    uint8_t landscape;
+    float margin_pt;
+} OmniPdfLayout;
+
+/* Builds a PDF 1.4 document from zlib-compressed RGB image frames in C++20. */
+int omni_build_image_pdf(
+    const OmniPdfImageFrame* frames,
+    size_t frame_count,
+    const OmniPdfLayout* layout,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
+/* Builds a multi-page A4 text PDF in C++20. */
+int omni_build_text_pdf(
+    const char* utf8_text,
+    size_t text_len,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
+/* In-place C++20 RGBA pixel operations. */
+int omni_rgba_grayscale(uint8_t* rgba, uint32_t width, uint32_t height);
+int omni_rgba_invert(uint8_t* rgba, uint32_t width, uint32_t height);
+int omni_rgba_sepia(uint8_t* rgba, uint32_t width, uint32_t height);
+int omni_rgba_brightness_contrast(
+    uint8_t* rgba,
+    uint32_t width,
+    uint32_t height,
+    float brightness,
+    float contrast
+);
+int omni_rgba_flip_horizontal(uint8_t* rgba, uint32_t width, uint32_t height);
+
+/* Converts Markdown to styled HTML and encodes bytes to lowercase hex in C++20. */
+int omni_markdown_to_html(
+    const char* md_text,
+    size_t md_len,
+    const char* title,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+int omni_hex_encode(
+    const uint8_t* data,
+    size_t len,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
 #ifdef __cplusplus
 }
 #endif

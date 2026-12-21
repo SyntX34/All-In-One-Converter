@@ -13,6 +13,8 @@ pub struct PdfInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum SplitMode {
     EachPage,
+    OddPages,
+    EvenPages,
     Chunk(u32),
     Ranges(Vec<(u32, u32)>),
 }
@@ -103,6 +105,14 @@ pub fn split_pdf(input: &Path, output_dir: &Path, mode: &SplitMode) -> Result<Ve
         SplitMode::EachPage => (1..=total)
             .map(|p| (format!("{stem}_page_{p:03}.pdf"), vec![p]))
             .collect(),
+        SplitMode::OddPages => {
+            let pages: Vec<u32> = (1..=total).filter(|p| p % 2 == 1).collect();
+            vec![(format!("{stem}_odd.pdf"), pages)]
+        }
+        SplitMode::EvenPages => {
+            let pages: Vec<u32> = (1..=total).filter(|p| p % 2 == 0).collect();
+            vec![(format!("{stem}_even.pdf"), pages)]
+        }
         SplitMode::Chunk(n) => {
             let step = (*n).max(1);
             let mut out = Vec::new();
