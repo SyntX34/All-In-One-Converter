@@ -23,8 +23,17 @@ OmniConvert splits responsibilities cleanly between **C++20** and **Rust**:
 ## Features
 
 - **Paper Shadow & Background Remover (C++20)**: Clean photographed paper documents for ink-free A4 printing using adaptive integral-image thresholding (`bw` pure white background + crisp black text, `soft` color-preserving whiten, and `invert` color inversion) with direct A4 PDF export.
-- **Image → Text (Multi-Language OCR)**: Extract text and symbols from images in any language (`eng`, `nep`, `hin`, `ara`, `chi_sim`, `jpn`, `kor`, `rus`, `eng+nep`, etc.) via Tesseract OCR with optional C++20 shadow pre-cleaning.
-- **Live File Preview**: Preview images, PDFs, DOCX, Markdown, JSON, CSV, and SVG files directly inside the desktop GUI.
+- **Zero-Config Image → Text (Multi-Language OCR)**: Extract text and symbols from images in any language (`eng`, `nep`, `hin`, `ara`, `chi_sim`, `jpn`, `kor`, `rus`, `eng+nep`, etc.) via Tesseract OCR (auto-detected) or built-in Windows 10/11 WinRT OCR fallback, with optional C++20 shadow pre-cleaning.
+- **Integrated Zoomable Preview & Drag-and-Drop**: Built-in `25%–400%` zoomable/pannable live preview directly inside the Editor and OCR/Scanner tabs, with OS drag-and-drop support.
+- **C++20 Image Booster, Editor & Compressors**:
+  - **Image Quality Booster (`img-boost`)**: 2×–4× Catmull-Rom bicubic upscaling + unsharp-mask detail sharpening.
+  - **Color & Tone Editor (`img-edit`, `img-filter`)**: Brightness, contrast, saturation, warmth, grayscale, sepia, invert, and horizontal flip.
+  - **Lossless Compressor (`img-compress`) & Quality Reducer (`img-quality`)**: Shrink PNGs with zero pixel loss or reduce JPEG quality (`1–95`).
+  - **Image/File → Hex & Binary Extractor (`file2hex`, `file2bin`)**.
+- **C++20 Deep File & EXIF/GPS Inspector + Privacy Stripper**: Inspect camera make/model, software, date taken, GPS coordinates, bitmap bit-depth, SHA-256, CRC32, and losslessly strip EXIF/GPS metadata (`strip-exif`).
+- **MKV/MP4 Media Toolkit**: Inspect video/audio/subtitle tracks (`vid-tracks`), extract embedded subtitles (`vid-extract-sub`) or audio tracks (`vid-extract-track`), and losslessly mux multiple audio + subtitle sources into one MKV/MP4 (`vid-mux`).
+- **Bidirectional DOCX ↔ Markdown (`README.md`)**: Convert `.docx` ↔ `.md` (`docx2md`, `md2docx`) alongside DOCX/TXT/MD → PDF.
+- **Safe Persistent Settings (`settings.json`)**: Configure custom LibreOffice, Tesseract, and FFmpeg paths (with C++20 auto-detect), themes, and OS autostart — saved atomically with `.bak` backup.
 - **Multiple Images → 1 PDF**: Combine JPEG, JPG, PNG, WebP, BMP, and TIFF into a single PDF with configurable page size (`auto`, `a4`, `letter`), fit mode (`cover`/`contain`/`stretch`), orientation (`portrait` / `landscape`), and margins.
 - **PDF Tools**:
   - **Split 1 PDF → Multiple PDFs**: Every page, fixed chunk size (e.g., every 2 pages), or custom ranges (e.g., `1-3,4-6,8`).
@@ -222,9 +231,31 @@ omni-cli vid2aud -i video.mp4 -o track.mp3 -f mp3 -b 320k
 omni-cli doc-scan -i photo.jpg -o printable_a4.pdf --mode bw --a4-pdf
 omni-cli doc-scan -i dark_notes.png -o inverted.png --mode invert
 
-# Extract text from an image in any language (requires Tesseract on PATH)
+# Extract text from an image in any language (Tesseract or Windows built-in OCR)
 omni-cli ocr -i scan.jpg -o extracted.txt --lang eng
 omni-cli ocr -i multi_lang.png --lang eng+nep+hin
+
+# Image quality booster, lossless compression, color editing, and hex/binary dump
+omni-cli img-boost -i lowres.png -o boosted.png --scale 2 --sharpen 0.8
+omni-cli img-compress -i big.png -o small.png
+omni-cli img-quality -i photo.jpg -o light.jpg --quality 60
+omni-cli img-edit -i photo.jpg -o edited.jpg --brightness 10 --contrast 1.2 --saturation 1.1
+omni-cli file2hex -i icon.png -o icon.hex.txt
+omni-cli file2bin -i icon.png -o icon.bin.txt
+
+# Deep EXIF/GPS metadata inspection & lossless privacy stripping
+omni-cli metadata photo.jpg
+omni-cli strip-exif -i photo.jpg -o clean_no_gps.jpg
+
+# MKV/MP4 track inspector, subtitle/audio extractor, and multi-track lossless muxer
+omni-cli vid-tracks movie.mkv
+omni-cli vid-extract-sub -i movie.mkv -o sub.srt --track 0
+omni-cli vid-extract-track -i movie.mkv -o track1.aac --track 1
+omni-cli vid-mux -v movie.mp4 -o multi.mkv -a eng.aac -a jpn.aac -s eng.srt -s nep.srt
+
+# Bidirectional DOCX <-> Markdown (README.md)
+omni-cli docx2md -i doc.docx -o README.md
+omni-cli md2docx -i README.md -o doc.docx
 
 # Base64 Data URI & JSON/CSV
 omni-cli base64 icon.png
