@@ -199,6 +199,25 @@ pub fn transform_image(input: &Path, output: &Path, opts: &ImageTransformOptions
     Ok(())
 }
 
+/* Applies a C++20 native pixel filter (grayscale, sepia, invert, flip) to an image. */
+pub fn apply_image_filter(input: &Path, output: &Path, effect: &str) -> Result<()> {
+    let mut rgba = image::open(input)?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    match effect.trim().to_ascii_lowercase().as_str() {
+        "grayscale" | "gray" => crate::native::rgba_grayscale_native(rgba.as_mut(), w, h)?,
+        "sepia" => crate::native::rgba_sepia_native(rgba.as_mut(), w, h)?,
+        "invert" => crate::native::rgba_invert_native(rgba.as_mut(), w, h)?,
+        "flip" | "mirror" => crate::native::rgba_flip_horizontal_native(rgba.as_mut(), w, h)?,
+        other => {
+            return Err(OmniError::InvalidInput(format!(
+                "Unknown filter '{other}'. Use grayscale, sepia, invert, or flip."
+            )));
+        }
+    }
+    rgba.save(output)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

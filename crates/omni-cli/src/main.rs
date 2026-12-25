@@ -7,8 +7,8 @@ use omni_core::doc_editor::docx_find_replace;
 use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
 use omni_core::image_pdf::{convert_image, images_to_pdf_with_layout};
 use omni_core::image_tools::{
-    image_to_ico, image_to_svg_code, transform_image, IcoOptions, ImageTransformOptions,
-    ResizeQuality, SvgMode, SvgOptions,
+    apply_image_filter, image_to_ico, image_to_svg_code, transform_image, IcoOptions,
+    ImageTransformOptions, ResizeQuality, SvgMode, SvgOptions,
 };
 use omni_core::media::{
     video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
@@ -323,6 +323,16 @@ enum Commands {
         invert: bool,
         #[arg(long, default_value_t = false)]
         a4_pdf: bool,
+    },
+
+    /* Apply a C++20 image filter (grayscale, sepia, invert, flip). */
+    ImgFilter {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value = "grayscale")]
+        effect: String,
     },
 
     /* Extract text from an image in any language/script using Tesseract OCR. */
@@ -731,6 +741,13 @@ fn main() {
                 println!("Saved cleaned document: {}", output.display());
             })
         }
+        Commands::ImgFilter {
+            input,
+            output,
+            effect,
+        } => apply_image_filter(&input, &output, &effect).map(|_| {
+            println!("Applied '{effect}' filter: {}", output.display());
+        }),
         Commands::Ocr {
             input,
             output,

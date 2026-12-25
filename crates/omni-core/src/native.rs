@@ -54,7 +54,10 @@ extern "C" {
     fn omni_free_buffer(ptr: *mut u8);
     fn omni_crc32(data: *const u8, len: usize) -> u32;
     fn omni_sha256_hex(data: *const u8, len: usize, out_hex: *mut c_char) -> i32;
+    fn omni_rgba_grayscale(rgba: *mut u8, width: u32, height: u32) -> i32;
     fn omni_rgba_invert(rgba: *mut u8, width: u32, height: u32) -> i32;
+    fn omni_rgba_sepia(rgba: *mut u8, width: u32, height: u32) -> i32;
+    fn omni_rgba_flip_horizontal(rgba: *mut u8, width: u32, height: u32) -> i32;
     fn omni_doc_clean_background(
         rgba: *mut u8,
         width: u32,
@@ -223,6 +226,32 @@ pub fn sha256_hex_native(data: &[u8]) -> Result<String> {
         )));
     }
     Ok(c_char_array_to_string(&hex_buf))
+}
+
+pub fn rgba_grayscale_native(rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
+    let rc = unsafe { omni_rgba_grayscale(rgba.as_mut_ptr(), width, height) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!("omni_rgba_grayscale failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn rgba_sepia_native(rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
+    let rc = unsafe { omni_rgba_sepia(rgba.as_mut_ptr(), width, height) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!("omni_rgba_sepia failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn rgba_flip_horizontal_native(rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
+    let rc = unsafe { omni_rgba_flip_horizontal(rgba.as_mut_ptr(), width, height) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!(
+            "omni_rgba_flip_horizontal failed: {rc}"
+        )));
+    }
+    Ok(())
 }
 
 pub fn rgba_invert_native(rgba: &mut [u8], width: u32, height: u32) -> Result<()> {

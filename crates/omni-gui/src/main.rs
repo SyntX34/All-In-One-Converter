@@ -286,6 +286,60 @@ fn default_export_name(input: Option<&PathBuf>, fallback: &str, ext: &str) -> St
 
 impl eframe::App for OmniGuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        /* Handle OS drag-and-drop files onto the window and route to the active tab. */
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            match self.tab {
+                Tab::Preview => {
+                    if let Some(first) = dropped.into_iter().next() {
+                        self.load_preview(ctx, first);
+                    }
+                }
+                Tab::ImagesToPdf => {
+                    let count = dropped.len();
+                    self.img_inputs.extend(dropped);
+                    self.status = format!("Added {count} dropped image(s).");
+                }
+                Tab::PdfTools => {
+                    if dropped.len() == 1 {
+                        self.pdf_split_input = dropped.into_iter().next();
+                        self.status = "Loaded dropped PDF for splitting.".into();
+                    } else {
+                        let count = dropped.len();
+                        self.pdf_merge_inputs.extend(dropped);
+                        self.status = format!("Queued {count} dropped PDF(s) for merging.");
+                    }
+                }
+                Tab::OcrAndScan => {
+                    if let Some(first) = dropped.into_iter().next() {
+                        self.scan_input = Some(first.clone());
+                        self.ocr_input = Some(first);
+                        self.status = "Loaded dropped image into OCR & Doc Scanner.".into();
+                    }
+                }
+                Tab::Inspector => {
+                    if let Some(first) = dropped.into_iter().next() {
+                        if let Ok(info) = analyze_file(&first) {
+                            self.inspect_output = serde_json::to_string_pretty(&info).unwrap_or_default();
+                            self.status = format!("Analyzed {}", first.display());
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(first) = dropped.into_iter().next() {
+                        self.tab = Tab::Preview;
+                        self.load_preview(ctx, first);
+                    }
+                }
+            }
+        }
+
         let theme = self.settings.theme;
 
         egui::SidePanel::left("nav_panel")
@@ -302,7 +356,7 @@ impl eframe::App for OmniGuiApp {
             )
             .show(ctx, |ui| {
                 ui.label(RichText::new("OmniConvert").size(22.0).strong());
-                ui.label(RichText::new("v0.3.0 • by SyntX34").size(12.5).weak());
+                ui.label(RichText::new("v0.4.0 • by SyntX34").size(12.5).weak());
                 ui.add_space(14.0);
                 ui.separator();
                 ui.add_space(8.0);

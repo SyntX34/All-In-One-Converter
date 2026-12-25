@@ -96,7 +96,73 @@ pub fn clean_document_image(input: &Path, output: &Path, opts: &DocScanOptions) 
     }
 }
 
-/* Extracts text from an image in any language/script using Tesseract OCR (with optional C++20 pre-clean). */
+/* Resolves Tesseract binary from PATH or standard Windows install directories. */
+fn find_tesseract_binary() -> Option<std::path::PathBuf> {
+    if Command::new("tesseract").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+        return Some(std::path::PathBuf::from("tesseract"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates = vec![
+            std::path::PathBuf::from(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+            std::path::PathBuf::from(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        ];
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(
+                std::path::PathBuf::from(local)
+                    .join("Programs")
+                    .join("Tesseract-OCR")
+                    .join("tesseract.exe"),
+            );
+        }
+        for c in candidates {
+            if c.exists() {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+/* Built-in Windows 10/11 WinRT OCR fallback when Tesseract is not installed. */
+#[cfg(target_os = "windows")]
+fn windows_builtin_ocr(image_path: &Path) -> Result<String> {
+    let abs = std::fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+    let path_str = abs.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; \
+         $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]; \
+         $null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]; \
+         $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; \
+         function Await($op, $t) {{ \
+           $m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }} | Select-Object -First 1; \
+           $task = $m.MakeGenericMethod($t).Invoke($null, @($op)); \
+           $task.Wait(); return $task.Result; \
+         }}; \
+         $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{path_str}')) ([Windows.Storage.StorageFile]); \
+         $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); \
+         $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); \
+         $bmp = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); \
+         $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); \
+         $res = Await ($eng.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]); \
+         Write-Output $res.Text"
+    );
+
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Windows OCR invocation failed: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!(
+            "Windows built-in OCR failed (install Tesseract for 100+ languages): {stderr}"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/* Extracts text from an image using Tesseract OCR (if installed) or Windows built-in WinRT OCR. */
 pub fn extract_text_from_image(input: &Path, lang: &str, preprocess: bool) -> Result<String> {
     let mut cleanup_tmp = None;
     let target = if preprocess {
@@ -118,31 +184,41 @@ pub fn extract_text_from_image(input: &Path, lang: &str, preprocess: bool) -> Re
         input.to_path_buf()
     };
 
-    let lang_arg = if lang.trim().is_empty() { "eng" } else { lang.trim() };
-    let output = Command::new("tesseract")
-        .arg(&target)
-        .arg("stdout")
-        .args(["-l", lang_arg, "--oem", "3", "--psm", "3"])
-        .output();
+    let result = if let Some(tess_bin) = find_tesseract_binary() {
+        let lang_arg = if lang.trim().is_empty() { "eng" } else { lang.trim() };
+        let out = Command::new(tess_bin)
+            .arg(&target)
+            .arg("stdout")
+            .args(["-l", lang_arg, "--oem", "3", "--psm", "3"])
+            .output()
+            .map_err(|e| OmniError::ExternalTool(format!("Tesseract OCR error: {e}")))?;
+
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(OmniError::ExternalTool(format!(
+                "Tesseract OCR error (language '{lang_arg}'): {stderr}"
+            )))
+        } else {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+    } else {
+        #[cfg(target_os = "windows")]
+        {
+            windows_builtin_ocr(&target)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Err(OmniError::ExternalTool(
+                "Tesseract OCR not found. Install tesseract-ocr to extract text.".into(),
+            ))
+        }
+    };
 
     if let Some(tmp) = cleanup_tmp {
         let _ = std::fs::remove_file(tmp);
     }
 
-    let out = output.map_err(|e| {
-        OmniError::ExternalTool(format!(
-            "Failed to invoke Tesseract OCR (install Tesseract and add it to PATH): {e}"
-        ))
-    })?;
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(OmniError::ExternalTool(format!(
-            "Tesseract OCR error (language '{lang_arg}'): {stderr}"
-        )));
-    }
-
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    result
 }
 
 #[cfg(test)]
