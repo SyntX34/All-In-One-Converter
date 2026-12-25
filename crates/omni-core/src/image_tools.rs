@@ -218,6 +218,76 @@ pub fn apply_image_filter(input: &Path, output: &Path, effect: &str) -> Result<(
     Ok(())
 }
 
+/* Compresses an image losslessly (maximum PNG compression, zero pixel loss). */
+pub fn compress_image_lossless(input: &Path, output: &Path) -> Result<(u64, u64)> {
+    let before = std::fs::metadata(input)?.len();
+    let img = image::open(input)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let mut buf = Vec::new();
+    let enc = PngEncoder::new_with_quality(
+        &mut buf,
+        image::codecs::png::CompressionType::Best,
+        image::codecs::png::FilterType::Adaptive,
+    );
+    enc.write_image(img.as_raw(), w, h, ColorType::Rgba8.into())?;
+    crate::pdf_editor::safe_write_bytes(output, &buf, false)?;
+    let after = buf.len() as u64;
+    Ok((before, after))
+}
+
+/* Decreases image size/quality by re-encoding to JPEG with a target quality (1..=95). */
+pub fn decrease_image_quality(input: &Path, output: &Path, quality: u8) -> Result<(u64, u64)> {
+    let before = std::fs::metadata(input)?.len();
+    let rgb = image::open(input)?.to_rgb8();
+    let mut buf = Cursor::new(Vec::new());
+    let mut enc = JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 95));
+    enc.encode(rgb.as_raw(), rgb.width(), rgb.height(), ColorType::Rgb8.into())?;
+    let data = buf.into_inner();
+    crate::pdf_editor::safe_write_bytes(output, &data, false)?;
+    Ok((before, data.len() as u64))
+}
+
+/* Boosts low-quality image resolution and sharpness using C++20 bicubic upscale + unsharp mask. */
+pub fn boost_image_quality(
+    input: &Path,
+    output: &Path,
+    scale: u32,
+    sharpen: f32,
+) -> Result<(u32, u32)> {
+    let rgba = image::open(input)?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let (out_bytes, nw, nh) =
+        crate::native::rgba_upscale_boost_native(rgba.as_raw(), w, h, scale, sharpen)?;
+    let out_img = image::RgbaImage::from_raw(nw, nh, out_bytes)
+        .ok_or_else(|| OmniError::Native("Failed to construct boosted image buffer".into()))?;
+    out_img.save(output)?;
+    Ok((nw, nh))
+}
+
+/* Edits image brightness, contrast, saturation, and warmth in C++20. */
+pub fn edit_image_color(
+    input: &Path,
+    output: &Path,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    warmth: f32,
+) -> Result<()> {
+    let mut rgba = image::open(input)?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    crate::native::rgba_color_edit_native(
+        rgba.as_mut(),
+        w,
+        h,
+        brightness,
+        contrast,
+        saturation,
+        warmth,
+    )?;
+    rgba.save(output)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

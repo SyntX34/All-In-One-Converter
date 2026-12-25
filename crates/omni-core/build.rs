@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../native/src/data_engine.cpp");
     println!("cargo:rerun-if-changed=../../native/src/doc_scan.cpp");
     println!("cargo:rerun-if-changed=../../native/src/tool_locator.cpp");
+    println!("cargo:rerun-if-changed=../../native/src/image_enhance.cpp");
 
     let mut build = cc::Build::new();
     build
@@ -21,6 +22,7 @@ fn main() {
         .file("../../native/src/data_engine.cpp")
         .file("../../native/src/doc_scan.cpp")
         .file("../../native/src/tool_locator.cpp")
+        .file("../../native/src/image_enhance.cpp")
         .std("c++20")
         .warnings(true);
 

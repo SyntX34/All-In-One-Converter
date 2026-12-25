@@ -156,6 +156,37 @@ int omni_find_tool(
     size_t out_cap
 );
 
+/* C++20 color/tone editor: brightness, contrast, saturation, warmth. */
+int omni_rgba_color_edit(
+    uint8_t* rgba,
+    uint32_t width,
+    uint32_t height,
+    float brightness,
+    float contrast,
+    float saturation,
+    float warmth
+);
+
+/* C++20 image quality booster: Catmull-Rom bicubic upscale + unsharp mask sharpening. */
+int omni_rgba_upscale_boost(
+    const uint8_t* src_rgba,
+    uint32_t src_w,
+    uint32_t src_h,
+    uint32_t scale_factor,
+    float sharpen_amount,
+    uint8_t** out_ptr,
+    uint32_t* out_w,
+    uint32_t* out_h
+);
+
+/* C++20 raw bytes to 8-bit binary text extractor. */
+int omni_bytes_to_binary(
+    const uint8_t* data,
+    size_t len,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -79,6 +79,37 @@ extern "C" {
         out_path: *mut c_char,
         out_cap: usize,
     ) -> i32;
+    fn omni_rgba_color_edit(
+        rgba: *mut u8,
+        width: u32,
+        height: u32,
+        brightness: f32,
+        contrast: f32,
+        saturation: f32,
+        warmth: f32,
+    ) -> i32;
+    fn omni_rgba_upscale_boost(
+        src_rgba: *const u8,
+        src_w: u32,
+        src_h: u32,
+        scale_factor: u32,
+        sharpen_amount: f32,
+        out_ptr: *mut *mut u8,
+        out_w: *mut u32,
+        out_h: *mut u32,
+    ) -> i32;
+    fn omni_hex_encode(
+        data: *const u8,
+        len: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
+    fn omni_bytes_to_binary(
+        data: *const u8,
+        len: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -336,6 +367,85 @@ pub fn find_tool_native(tool_name: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+pub fn rgba_color_edit_native(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    warmth: f32,
+) -> Result<()> {
+    let rc = unsafe {
+        omni_rgba_color_edit(
+            rgba.as_mut_ptr(),
+            width,
+            height,
+            brightness,
+            contrast,
+            saturation,
+            warmth,
+        )
+    };
+    if rc != 0 {
+        return Err(OmniError::Native(format!("omni_rgba_color_edit failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn rgba_upscale_boost_native(
+    src_rgba: &[u8],
+    src_w: u32,
+    src_h: u32,
+    scale_factor: u32,
+    sharpen_amount: f32,
+) -> Result<(Vec<u8>, u32, u32)> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut out_w: u32 = 0;
+    let mut out_h: u32 = 0;
+    let rc = unsafe {
+        omni_rgba_upscale_boost(
+            src_rgba.as_ptr(),
+            src_w,
+            src_h,
+            scale_factor,
+            sharpen_amount,
+            &mut ptr,
+            &mut out_w,
+            &mut out_h,
+        )
+    };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!(
+            "omni_rgba_upscale_boost failed: {rc}"
+        )));
+    }
+    let len = (out_w as usize) * (out_h as usize) * 4;
+    Ok((unsafe { take_native_buffer(ptr, len) }, out_w, out_h))
+}
+
+pub fn hex_encode_native(data: &[u8]) -> Result<String> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe { omni_hex_encode(data.as_ptr(), data.len(), &mut ptr, &mut len) };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!("omni_hex_encode failed: {rc}")));
+    }
+    let bytes = unsafe { take_native_buffer(ptr, len) };
+    String::from_utf8(bytes).map_err(|e| OmniError::Native(e.to_string()))
+}
+
+pub fn bytes_to_binary_native(data: &[u8]) -> Result<String> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe { omni_bytes_to_binary(data.as_ptr(), data.len(), &mut ptr, &mut len) };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!("omni_bytes_to_binary failed: {rc}")));
+    }
+    let bytes = unsafe { take_native_buffer(ptr, len) };
+    String::from_utf8(bytes).map_err(|e| OmniError::Native(e.to_string()))
 }
 
 #[cfg(test)]

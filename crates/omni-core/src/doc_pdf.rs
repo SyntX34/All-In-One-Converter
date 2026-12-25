@@ -105,3 +105,95 @@ pub fn preview_docx_text(input: &Path) -> Result<String> {
     let paragraphs = extract_docx_paragraphs(input)?;
     Ok(paragraphs.join("\n"))
 }
+
+/* Converts a .docx document into a clean Markdown (README.md) file. */
+pub fn docx_to_markdown(input: &Path, output: &Path) -> Result<()> {
+    let paragraphs = extract_docx_paragraphs(input)?;
+    let mut md = String::new();
+    for (idx, p) in paragraphs.into_iter().enumerate() {
+        let trimmed = p.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if idx == 0 && trimmed.len() < 80 {
+            md.push_str(&format!("# {trimmed}\n\n"));
+        } else {
+            md.push_str(&format!("{trimmed}\n\n"));
+        }
+    }
+    crate::pdf_editor::safe_write_bytes(output, md.as_bytes(), false)?;
+    Ok(())
+}
+
+/* Converts a Markdown / README.md file into a valid .docx Word document. */
+pub fn markdown_to_docx(input: &Path, output: &Path) -> Result<()> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    let md = std::fs::read_to_string(input)?;
+    let escape_xml = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+
+    let mut body_xml = String::new();
+    for line in md.lines() {
+        let t = line.trim();
+        let (text, bold) = if let Some(h) = t.strip_prefix("# ") {
+            (h, true)
+        } else if let Some(h) = t.strip_prefix("## ") {
+            (h, true)
+        } else if let Some(h) = t.strip_prefix("### ") {
+            (h, true)
+        } else {
+            (t, false)
+        };
+        let esc = escape_xml(text);
+        if bold {
+            body_xml.push_str(&format!(
+                "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">{esc}</w:t></w:r></w:p>"
+            ));
+        } else {
+            body_xml.push_str(&format!(
+                "<w:p><w:r><w:t xml:space=\"preserve\">{esc}</w:t></w:r></w:p>"
+            ));
+        }
+    }
+
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>{body_xml}</w:body>
+</w:document>"#
+    );
+
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        zip.start_file("[Content_Types].xml", opts)?;
+        zip.write_all(content_types.as_bytes())?;
+        zip.start_file("_rels/.rels", opts)?;
+        zip.write_all(rels.as_bytes())?;
+        zip.start_file("word/document.xml", opts)?;
+        zip.write_all(doc_xml.as_bytes())?;
+        zip.finish()?;
+    }
+
+    crate::pdf_editor::safe_write_bytes(output, &buf.into_inner(), false)?;
+    Ok(())
+}

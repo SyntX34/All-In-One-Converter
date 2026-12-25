@@ -4,16 +4,19 @@ use omni_core::data_tools::{
     csv_to_json, file_to_data_uri, generate_qr_svg, json_to_csv, markdown_to_html,
 };
 use omni_core::doc_editor::docx_find_replace;
-use omni_core::doc_pdf::{docx_to_pdf, text_to_pdf};
+use omni_core::doc_pdf::{docx_to_markdown, docx_to_pdf, markdown_to_docx, text_to_pdf};
 use omni_core::image_pdf::{convert_image, images_to_pdf_with_layout};
 use omni_core::image_tools::{
-    apply_image_filter, image_to_ico, image_to_svg_code, transform_image, IcoOptions,
+    apply_image_filter, boost_image_quality, compress_image_lossless, decrease_image_quality,
+    edit_image_color, image_to_ico, image_to_svg_code, transform_image, IcoOptions,
     ImageTransformOptions, ResizeQuality, SvgMode, SvgOptions,
 };
 use omni_core::media::{
     video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
 };
-use omni_core::native::{analyze_file, recover_jpeg_bytes};
+use omni_core::native::{
+    analyze_file, bytes_to_binary_native, hex_encode_native, recover_jpeg_bytes,
+};
 use omni_core::ocr::{clean_document_image, extract_text_from_image, DocCleanMode, DocScanOptions};
 use omni_core::pdf_editor::{
     pdf_delete_pages, pdf_reorder_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
@@ -333,6 +336,84 @@ enum Commands {
         output: PathBuf,
         #[arg(short, long, default_value = "grayscale")]
         effect: String,
+    },
+
+    /* Losslessly compress an image (PNG Best DEFLATE, zero pixel loss). */
+    ImgCompress {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+
+    /* Decrease image quality/size (JPEG quality 1-95). */
+    ImgQuality {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value_t = 50)]
+        quality: u8,
+    },
+
+    /* Boost low-res image quality via C++20 bicubic upscale + unsharp mask sharpening. */
+    ImgBoost {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value_t = 2)]
+        scale: u32,
+        #[arg(long, default_value_t = 0.8)]
+        sharpen: f32,
+    },
+
+    /* Edit image brightness, contrast, saturation, and warmth in C++20. */
+    ImgEdit {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 0.0)]
+        brightness: f32,
+        #[arg(long, default_value_t = 1.0)]
+        contrast: f32,
+        #[arg(long, default_value_t = 1.0)]
+        saturation: f32,
+        #[arg(long, default_value_t = 0.0)]
+        warmth: f32,
+    },
+
+    /* Extract an image or file into hexadecimal text (C++20). */
+    File2hex {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /* Extract an image or file into 8-bit binary text (C++20). */
+    File2bin {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /* Convert a .docx Word document to Markdown (README.md). */
+    Docx2md {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+
+    /* Convert a Markdown (README.md) file to a .docx Word document. */
+    Md2docx {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
     },
 
     /* Extract text from an image in any language/script using Tesseract OCR. */
@@ -747,6 +828,74 @@ fn main() {
             effect,
         } => apply_image_filter(&input, &output, &effect).map(|_| {
             println!("Applied '{effect}' filter: {}", output.display());
+        }),
+        Commands::ImgCompress { input, output } => {
+            compress_image_lossless(&input, &output).map(|(before, after)| {
+                println!(
+                    "Lossless compressed: {before} -> {after} bytes ({})",
+                    output.display()
+                );
+            })
+        }
+        Commands::ImgQuality {
+            input,
+            output,
+            quality,
+        } => decrease_image_quality(&input, &output, quality).map(|(before, after)| {
+            println!(
+                "Reduced quality ({quality}%): {before} -> {after} bytes ({})",
+                output.display()
+            );
+        }),
+        Commands::ImgBoost {
+            input,
+            output,
+            scale,
+            sharpen,
+        } => boost_image_quality(&input, &output, scale, sharpen).map(|(w, h)| {
+            println!("Boosted image to {w}x{h}: {}", output.display());
+        }),
+        Commands::ImgEdit {
+            input,
+            output,
+            brightness,
+            contrast,
+            saturation,
+            warmth,
+        } => edit_image_color(&input, &output, brightness, contrast, saturation, warmth).map(
+            |_| {
+                println!("Saved color-edited image: {}", output.display());
+            },
+        ),
+        Commands::File2hex { input, output } => std::fs::read(&input)
+            .map_err(omni_core::OmniError::Io)
+            .and_then(|b| hex_encode_native(&b))
+            .and_then(|hex| {
+                if let Some(out) = output {
+                    std::fs::write(&out, hex)?;
+                    println!("Saved hex dump to {}", out.display());
+                } else {
+                    println!("{hex}");
+                }
+                Ok(())
+            }),
+        Commands::File2bin { input, output } => std::fs::read(&input)
+            .map_err(omni_core::OmniError::Io)
+            .and_then(|b| bytes_to_binary_native(&b))
+            .and_then(|bin| {
+                if let Some(out) = output {
+                    std::fs::write(&out, bin)?;
+                    println!("Saved binary dump to {}", out.display());
+                } else {
+                    println!("{bin}");
+                }
+                Ok(())
+            }),
+        Commands::Docx2md { input, output } => docx_to_markdown(&input, &output).map(|_| {
+            println!("Converted DOCX to Markdown: {}", output.display());
+        }),
+        Commands::Md2docx { input, output } => markdown_to_docx(&input, &output).map(|_| {
+            println!("Converted Markdown to DOCX: {}", output.display());
         }),
         Commands::Ocr {
             input,
