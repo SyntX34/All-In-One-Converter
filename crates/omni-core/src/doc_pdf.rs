@@ -56,7 +56,7 @@ fn extract_docx_paragraphs(input: &Path) -> Result<Vec<String>> {
 pub fn docx_to_pdf(input: &Path, output: &Path, prefer_libreoffice: bool) -> Result<()> {
     if prefer_libreoffice {
         if let (Some(soffice), Some(out_dir)) = (
-            crate::native::find_tool_native("soffice"),
+            crate::settings::resolve_tool_path("soffice"),
             output.parent(),
         ) {
             let status = Command::new(soffice)

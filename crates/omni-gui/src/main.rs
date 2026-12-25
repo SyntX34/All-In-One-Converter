@@ -1264,12 +1264,69 @@ impl OmniGuiApp {
             });
 
             ui.add_space(12.0);
+            ui.separator();
+            ui.label(RichText::new("External Tool Paths (Optional Overrides)").size(17.0).strong());
+            ui.label(
+                RichText::new(format!(
+                    "Saved safely to {}",
+                    omni_core::settings::config_file_path().display()
+                ))
+                .weak(),
+            );
+            ui.add_space(6.0);
+
+            ui.horizontal(|ui| {
+                ui.label("LibreOffice (soffice):");
+                ui.text_edit_singleline(&mut self.settings.libreoffice_path);
+                if secondary_button(ui, "Browse").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().pick_file() {
+                        self.settings.libreoffice_path = f.display().to_string();
+                    }
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("Tesseract OCR:");
+                ui.text_edit_singleline(&mut self.settings.tesseract_path);
+                if secondary_button(ui, "Browse").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().pick_file() {
+                        self.settings.tesseract_path = f.display().to_string();
+                    }
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("FFmpeg:");
+                ui.text_edit_singleline(&mut self.settings.ffmpeg_path);
+                if secondary_button(ui, "Browse").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().pick_file() {
+                        self.settings.ffmpeg_path = f.display().to_string();
+                    }
+                }
+            });
+
+            if secondary_button(ui, "Auto-Detect All Tools (C++20)").clicked() {
+                if let Some(p) = omni_core::native::find_tool_native("soffice") {
+                    self.settings.libreoffice_path = p.display().to_string();
+                }
+                if let Some(p) = omni_core::native::find_tool_native("tesseract") {
+                    self.settings.tesseract_path = p.display().to_string();
+                }
+                if let Some(p) = omni_core::native::find_tool_native("ffmpeg") {
+                    self.settings.ffmpeg_path = p.display().to_string();
+                }
+                self.hw = collect_hardware_info();
+                self.status = "Auto-detected installed tool paths.".into();
+            }
+
+            ui.add_space(12.0);
             if primary_button(ui, "Save & Apply").clicked() {
                 let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("omni-gui"));
                 let res = save_settings(&self.settings)
                     .and_then(|_| apply_autostart(self.settings.autostart, &exe));
+                self.hw = collect_hardware_info();
                 match res {
-                    Ok(_) => self.status = "Settings saved and OS startup updated.".into(),
+                    Ok(_) => self.status = "Settings saved safely to settings.json and OS startup updated.".into(),
                     Err(e) => self.status = format!("Error saving settings: {e}"),
                 }
             }

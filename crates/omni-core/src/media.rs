@@ -99,7 +99,9 @@ pub fn video_to_audio(input: &Path, output: &Path, opts: &AudioOptions) -> Resul
         .as_deref()
         .unwrap_or_else(|| opts.format.default_encoder());
 
-    let mut cmd = Command::new("ffmpeg");
+    let ffmpeg_bin = crate::settings::resolve_tool_path("ffmpeg")
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+    let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(["-y", "-i"])
         .arg(input)
         .args(["-vn", "-c:a", encoder]);
@@ -169,7 +171,9 @@ fn run_ffmpeg_video(input: &Path, output: &Path, encoder: &str, opts: &VideoOpti
     let hw = crate::sysinfo_probe::collect_hardware_info();
     let safe_threads = (hw.logical_cores.saturating_sub(1)).max(1);
 
-    let mut cmd = Command::new("ffmpeg");
+    let ffmpeg_bin = crate::settings::resolve_tool_path("ffmpeg")
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+    let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(["-y", "-i"])
         .arg(input)
         .args(["-c:v", encoder, "-threads", &safe_threads.to_string()]);

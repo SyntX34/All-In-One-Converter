@@ -96,9 +96,9 @@ pub fn clean_document_image(input: &Path, output: &Path, opts: &DocScanOptions) 
     }
 }
 
-/* Resolves Tesseract binary via the C++20 native tool locator. */
+/* Resolves Tesseract binary via settings.json override or C++20 native tool locator. */
 fn find_tesseract_binary() -> Option<std::path::PathBuf> {
-    crate::native::find_tool_native("tesseract")
+    crate::settings::resolve_tool_path("tesseract")
 }
 
 /* Built-in Windows 10/11 WinRT OCR fallback when Tesseract is not installed. */
