@@ -1,0 +1,178 @@
+use crate::image_pdf::images_to_pdf_with_layout;
+use crate::native::{doc_clean_background_native, doc_whiten_soft_native, rgba_invert_native};
+use crate::pdf_writer::{FitMode, ImagePdfLayout, PageSize};
+use crate::{OmniError, Result};
+use image::RgbaImage;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocCleanMode {
+    BwPrint,
+    SoftWhiten,
+    InvertOnly,
+}
+
+impl DocCleanMode {
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "soft" | "softwhiten" | "color" => Self::SoftWhiten,
+            "invert" | "invertonly" => Self::InvertOnly,
+            _ => Self::BwPrint,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocScanOptions {
+    pub mode: DocCleanMode,
+    pub window_radius: i32,
+    pub sensitivity: f32,
+    pub invert: bool,
+    pub export_a4_pdf: bool,
+}
+
+impl Default for DocScanOptions {
+    fn default() -> Self {
+        Self {
+            mode: DocCleanMode::BwPrint,
+            window_radius: 24,
+            sensitivity: 0.14,
+            invert: false,
+            export_a4_pdf: false,
+        }
+    }
+}
+
+/* Cleans paper shadows/background in C++20 and saves as an image or print-ready A4 PDF. */
+pub fn clean_document_image(input: &Path, output: &Path, opts: &DocScanOptions) -> Result<()> {
+    let img = image::open(input)?;
+    let mut rgba: RgbaImage = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+
+    match opts.mode {
+        DocCleanMode::BwPrint => {
+            doc_clean_background_native(
+                rgba.as_mut(),
+                w,
+                h,
+                opts.window_radius,
+                opts.sensitivity,
+                opts.invert,
+            )?;
+        }
+        DocCleanMode::SoftWhiten => {
+            doc_whiten_soft_native(rgba.as_mut(), w, h, opts.window_radius, opts.invert)?;
+        }
+        DocCleanMode::InvertOnly => {
+            rgba_invert_native(rgba.as_mut(), w, h)?;
+        }
+    }
+
+    let is_pdf = opts.export_a4_pdf
+        || output
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("pdf"))
+            .unwrap_or(false);
+
+    if is_pdf {
+        let tmp_png = std::env::temp_dir().join("omni_doc_scan_clean.png");
+        rgba.save(&tmp_png)?;
+        let layout = ImagePdfLayout {
+            page_size: PageSize::A4,
+            fit_mode: FitMode::Contain,
+            landscape: w > h,
+            margin_pt: 18.0,
+        };
+        let res = images_to_pdf_with_layout(&[tmp_png.clone()], output, layout);
+        let _ = std::fs::remove_file(tmp_png);
+        res
+    } else {
+        rgba.save(output)?;
+        Ok(())
+    }
+}
+
+/* Extracts text from an image in any language/script using Tesseract OCR (with optional C++20 pre-clean). */
+pub fn extract_text_from_image(input: &Path, lang: &str, preprocess: bool) -> Result<String> {
+    let mut cleanup_tmp = None;
+    let target = if preprocess {
+        let tmp_png = std::env::temp_dir().join("omni_ocr_precleaned.png");
+        clean_document_image(
+            input,
+            &tmp_png,
+            &DocScanOptions {
+                mode: DocCleanMode::BwPrint,
+                window_radius: 24,
+                sensitivity: 0.12,
+                invert: false,
+                export_a4_pdf: false,
+            },
+        )?;
+        cleanup_tmp = Some(tmp_png.clone());
+        tmp_png
+    } else {
+        input.to_path_buf()
+    };
+
+    let lang_arg = if lang.trim().is_empty() { "eng" } else { lang.trim() };
+    let output = Command::new("tesseract")
+        .arg(&target)
+        .arg("stdout")
+        .args(["-l", lang_arg, "--oem", "3", "--psm", "3"])
+        .output();
+
+    if let Some(tmp) = cleanup_tmp {
+        let _ = std::fs::remove_file(tmp);
+    }
+
+    let out = output.map_err(|e| {
+        OmniError::ExternalTool(format!(
+            "Failed to invoke Tesseract OCR (install Tesseract and add it to PATH): {e}"
+        ))
+    })?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!(
+            "Tesseract OCR error (language '{lang_arg}'): {stderr}"
+        )));
+    }
+
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn cleans_shadowed_paper_to_pure_white_and_black_text() {
+        let tmp = std::env::temp_dir();
+        let src = tmp.join("omni_shadow_paper.png");
+        let dst = tmp.join("omni_clean_paper.png");
+
+        /* Simulate a dark-shadowed gray paper (130) with dark ink text (25) in center. */
+        let mut img = RgbaImage::from_pixel(64, 64, Rgba([130, 130, 130, 255]));
+        for y in 24..40 {
+            for x in 20..44 {
+                img.put_pixel(x, y, Rgba([25, 25, 25, 255]));
+            }
+        }
+        img.save(&src).expect("save src");
+
+        clean_document_image(&src, &dst, &DocScanOptions::default()).expect("clean failed");
+        let cleaned = image::open(&dst).expect("open dst").to_rgba8();
+        /* Corner background should now be pure white (255) for ink-free A4 printing. */
+        assert_eq!(cleaned.get_pixel(2, 2)[0], 255);
+        /* Center ink should remain pure black (0). */
+        assert_eq!(cleaned.get_pixel(32, 32)[0], 0);
+
+        let _ = std::fs::remove_file(src);
+        let _ = std::fs::remove_file(dst);
+    }
+}

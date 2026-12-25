@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(omni_native VERSION 0.2.0 LANGUAGES CXX)
+project(omni_native VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +12,7 @@ add_library(omni_native STATIC
     src/pdf_engine.cpp
     src/image_ops.cpp
     src/data_engine.cpp
+    src/doc_scan.cpp
 )
 
 target_include_directories(omni_native PUBLIC

@@ -12,6 +12,7 @@ use omni_core::image_tools::{
 };
 use omni_core::media::{video_to_audio, AudioFormat, AudioOptions};
 use omni_core::native::analyze_file;
+use omni_core::ocr::{clean_document_image, extract_text_from_image, DocCleanMode, DocScanOptions};
 use omni_core::pdf_editor::{
     pdf_delete_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
 };
@@ -44,6 +45,7 @@ const ACCENT_HOVER: Color32 = Color32::from_rgb(37, 99, 235);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Preview,
+    OcrAndScan,
     ImagesToPdf,
     PdfTools,
     Editor,
@@ -109,6 +111,16 @@ struct OmniGuiApp {
     preview_text: String,
     preview_texture: Option<egui::TextureHandle>,
     preview_dims: Option<(u32, u32)>,
+
+    /* OCR & Paper Shadow Remover */
+    scan_input: Option<PathBuf>,
+    scan_mode: String,
+    scan_sensitivity: f32,
+    scan_invert: bool,
+    ocr_input: Option<PathBuf>,
+    ocr_lang: String,
+    ocr_preprocess: bool,
+    ocr_output: String,
 }
 
 impl OmniGuiApp {
@@ -164,6 +176,14 @@ impl OmniGuiApp {
             preview_text: String::new(),
             preview_texture: None,
             preview_dims: None,
+            scan_input: None,
+            scan_mode: "bw".to_string(),
+            scan_sensitivity: 0.14,
+            scan_invert: false,
+            ocr_input: None,
+            ocr_lang: "eng".to_string(),
+            ocr_preprocess: true,
+            ocr_output: String::new(),
         }
     }
 }
@@ -282,13 +302,14 @@ impl eframe::App for OmniGuiApp {
             )
             .show(ctx, |ui| {
                 ui.label(RichText::new("OmniConvert").size(22.0).strong());
-                ui.label(RichText::new("v0.2.0 • by SyntX34").size(12.5).weak());
+                ui.label(RichText::new("v0.3.0 • by SyntX34").size(12.5).weak());
                 ui.add_space(14.0);
                 ui.separator();
                 ui.add_space(8.0);
 
                 let nav = [
                     (Tab::Preview, "File Preview"),
+                    (Tab::OcrAndScan, "OCR & Doc Scanner"),
                     (Tab::ImagesToPdf, "Images  ->  1 PDF"),
                     (Tab::PdfTools, "PDF Split & Merge"),
                     (Tab::Editor, "PDF & Doc Editor"),
@@ -363,6 +384,7 @@ impl eframe::App for OmniGuiApp {
                     ui.set_max_width(860.0);
                     match self.tab {
                         Tab::Preview => self.ui_preview(ctx, ui),
+                        Tab::OcrAndScan => self.ui_ocr_and_scan(ui),
                         Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
                         Tab::PdfTools => self.ui_pdf_tools(ui),
                         Tab::Editor => self.ui_editor(ui),
@@ -475,6 +497,125 @@ impl OmniGuiApp {
             } else if !self.preview_text.is_empty() {
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                     ui.code(&self.preview_text);
+                });
+            }
+        });
+    }
+
+    fn ui_ocr_and_scan(&mut self, ui: &mut egui::Ui) {
+        ui.heading("OCR & Paper Shadow Remover (C++20)");
+        ui.label(RichText::new("Clean photographed paper shadows for A4 printing, invert colors, or extract text in any language.").weak());
+        ui.add_space(12.0);
+
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Paper Shadow & Background Remover (A4 Print Ready)").size(17.0).strong());
+            if secondary_button(ui, "Select Photo/Scan").clicked() {
+                self.scan_input = rfd::FileDialog::new()
+                    .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
+                    .pick_file();
+            }
+            if let Some(ref p) = self.scan_input {
+                ui.label(RichText::new(p.display().to_string()).weak());
+            }
+            ui.horizontal(|ui| {
+                ui.label("Mode:");
+                egui::ComboBox::from_id_salt("scan_mode")
+                    .selected_text(&self.scan_mode)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.scan_mode, "bw".into(), "Pure B&W Print (Remove Shadow)");
+                        ui.selectable_value(&mut self.scan_mode, "soft".into(), "Soft Whiten (Keep Colors)");
+                        ui.selectable_value(&mut self.scan_mode, "invert".into(), "Invert Colors Only");
+                    });
+                ui.checkbox(&mut self.scan_invert, "Invert Colors");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Shadow Sensitivity:");
+                ui.add(egui::Slider::new(&mut self.scan_sensitivity, 0.04..=0.35));
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if primary_button(ui, "Save Clean A4 PDF").clicked() {
+                    let default_name = default_export_name(self.scan_input.as_ref(), "scanned_a4", "pdf");
+                    if let (Some(src), Some(out)) = (
+                        self.scan_input.clone(),
+                        rfd::FileDialog::new().set_file_name(&default_name).add_filter("PDF", &["pdf"]).save_file(),
+                    ) {
+                        let opts = DocScanOptions {
+                            mode: DocCleanMode::from_str_loose(&self.scan_mode),
+                            window_radius: 24,
+                            sensitivity: self.scan_sensitivity,
+                            invert: self.scan_invert,
+                            export_a4_pdf: true,
+                        };
+                        match clean_document_image(&src, &out, &opts) {
+                            Ok(_) => self.status = format!("Saved clean A4 PDF: {}", out.display()),
+                            Err(e) => self.status = format!("Error: {e}"),
+                        }
+                    }
+                }
+                if secondary_button(ui, "Save Clean PNG").clicked() {
+                    let default_name = default_export_name(self.scan_input.as_ref(), "scanned_clean", "png");
+                    if let (Some(src), Some(out)) = (
+                        self.scan_input.clone(),
+                        rfd::FileDialog::new().set_file_name(&default_name).add_filter("PNG", &["png"]).save_file(),
+                    ) {
+                        let opts = DocScanOptions {
+                            mode: DocCleanMode::from_str_loose(&self.scan_mode),
+                            window_radius: 24,
+                            sensitivity: self.scan_sensitivity,
+                            invert: self.scan_invert,
+                            export_a4_pdf: false,
+                        };
+                        match clean_document_image(&src, &out, &opts) {
+                            Ok(_) => self.status = format!("Saved clean image: {}", out.display()),
+                            Err(e) => self.status = format!("Error: {e}"),
+                        }
+                    }
+                }
+            });
+        });
+
+        ui.add_space(16.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("Image -> Text (Multi-Language OCR)").size(17.0).strong());
+            if secondary_button(ui, "Select Image for OCR").clicked() {
+                self.ocr_input = rfd::FileDialog::new()
+                    .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
+                    .pick_file();
+            }
+            if let Some(ref p) = self.ocr_input {
+                ui.label(RichText::new(p.display().to_string()).weak());
+            }
+            ui.horizontal(|ui| {
+                ui.label("Languages (e.g. eng, eng+nep, hin, jpn, chi_sim):");
+                ui.text_edit_singleline(&mut self.ocr_lang);
+            });
+            ui.checkbox(&mut self.ocr_preprocess, "Auto-remove paper shadows in C++20 before OCR");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if primary_button(ui, "Extract Text").clicked() {
+                    if let Some(src) = self.ocr_input.clone() {
+                        match extract_text_from_image(&src, &self.ocr_lang, self.ocr_preprocess) {
+                            Ok(txt) => {
+                                self.ocr_output = txt;
+                                self.status = "OCR text extraction complete.".into();
+                            }
+                            Err(e) => self.status = format!("Error: {e}"),
+                        }
+                    }
+                }
+                if !self.ocr_output.is_empty() && secondary_button(ui, "Save .txt").clicked() {
+                    let default_name = default_export_name(self.ocr_input.as_ref(), "extracted", "txt");
+                    if let Some(out) = rfd::FileDialog::new().set_file_name(&default_name).add_filter("Text", &["txt"]).save_file() {
+                        let _ = std::fs::write(&out, &self.ocr_output);
+                        self.status = format!("Saved OCR text to {}", out.display());
+                    }
+                }
+            });
+            if !self.ocr_output.is_empty() {
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    ui.code(&self.ocr_output);
                 });
             }
         });

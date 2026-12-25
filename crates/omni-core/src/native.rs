@@ -54,6 +54,22 @@ extern "C" {
     fn omni_free_buffer(ptr: *mut u8);
     fn omni_crc32(data: *const u8, len: usize) -> u32;
     fn omni_sha256_hex(data: *const u8, len: usize, out_hex: *mut c_char) -> i32;
+    fn omni_rgba_invert(rgba: *mut u8, width: u32, height: u32) -> i32;
+    fn omni_doc_clean_background(
+        rgba: *mut u8,
+        width: u32,
+        height: u32,
+        window_radius: i32,
+        sensitivity: f32,
+        invert_output: u8,
+    ) -> i32;
+    fn omni_doc_whiten_soft(
+        rgba: *mut u8,
+        width: u32,
+        height: u32,
+        window_radius: i32,
+        invert_output: u8,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -207,6 +223,64 @@ pub fn sha256_hex_native(data: &[u8]) -> Result<String> {
         )));
     }
     Ok(c_char_array_to_string(&hex_buf))
+}
+
+pub fn rgba_invert_native(rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
+    let rc = unsafe { omni_rgba_invert(rgba.as_mut_ptr(), width, height) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!("omni_rgba_invert failed: {rc}")));
+    }
+    Ok(())
+}
+
+pub fn doc_clean_background_native(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    window_radius: i32,
+    sensitivity: f32,
+    invert_output: bool,
+) -> Result<()> {
+    let rc = unsafe {
+        omni_doc_clean_background(
+            rgba.as_mut_ptr(),
+            width,
+            height,
+            window_radius,
+            sensitivity,
+            u8::from(invert_output),
+        )
+    };
+    if rc != 0 {
+        return Err(OmniError::Native(format!(
+            "omni_doc_clean_background failed: {rc}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn doc_whiten_soft_native(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    window_radius: i32,
+    invert_output: bool,
+) -> Result<()> {
+    let rc = unsafe {
+        omni_doc_whiten_soft(
+            rgba.as_mut_ptr(),
+            width,
+            height,
+            window_radius,
+            u8::from(invert_output),
+        )
+    };
+    if rc != 0 {
+        return Err(OmniError::Native(format!(
+            "omni_doc_whiten_soft failed: {rc}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

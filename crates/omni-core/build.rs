@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../native/src/pdf_engine.cpp");
     println!("cargo:rerun-if-changed=../../native/src/image_ops.cpp");
     println!("cargo:rerun-if-changed=../../native/src/data_engine.cpp");
+    println!("cargo:rerun-if-changed=../../native/src/doc_scan.cpp");
 
     let mut build = cc::Build::new();
     build
@@ -17,6 +18,7 @@ fn main() {
         .file("../../native/src/pdf_engine.cpp")
         .file("../../native/src/image_ops.cpp")
         .file("../../native/src/data_engine.cpp")
+        .file("../../native/src/doc_scan.cpp")
         .std("c++20")
         .warnings(true);
 

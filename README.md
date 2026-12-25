@@ -12,7 +12,7 @@ A fast, memory-safe, cross-platform document, image, PDF, and media converter bu
 
 OmniConvert splits responsibilities cleanly between **C++20** and **Rust**:
 
-- **C++20 Native Core (`native/`)**: High-speed binary inspection (`omni_analyze_buffer`), JPEG stream recovery (`omni_recover_jpeg`), Base64 encoding (`omni_base64_encode`), RGBA-to-SVG vectorization (`omni_rgba_to_svg_vector`), and multi-resolution `.ico` container assembly (`omni_build_ico`).
+- **C++20 Native Core (`native/`)**: High-speed binary inspection (`omni_analyze_buffer`), JPEG stream recovery (`omni_recover_jpeg`), Base64 encoding (`omni_base64_encode`), RGBA-to-SVG vectorization (`omni_rgba_to_svg_vector`), multi-resolution `.ico` assembly (`omni_build_ico`), SHA-256/CRC32 hashing (`hasher.cpp`), PDF 1.4 generation (`pdf_engine.cpp`), image pixel transforms (`image_ops.cpp`), Markdown-to-HTML (`data_engine.cpp`), and $O(1)$ integral-image paper shadow/background removal (`doc_scan.cpp`).
 - **Rust Memory-Safe Layer (`crates/`)**: Manages buffer ownership across the FFI boundary, file I/O, PDF manipulation, FFmpeg/LibreOffice process execution, hardware probing, and all three user interfaces:
   - `omni-gui` — Native desktop app for Windows & Linux (Dark / Light / Midnight themes, persistent settings, OS autostart).
   - `omni-cli` — Scriptable command-line tool.
@@ -22,7 +22,10 @@ OmniConvert splits responsibilities cleanly between **C++20** and **Rust**:
 
 ## Features
 
-- **Multiple Images → 1 PDF**: Combine JPEG, JPG, PNG, WebP, BMP, and TIFF into a single PDF with configurable page size (`auto`, `a4`, `letter`), orientation (`portrait` / `landscape`), and margins.
+- **Paper Shadow & Background Remover (C++20)**: Clean photographed paper documents for ink-free A4 printing using adaptive integral-image thresholding (`bw` pure white background + crisp black text, `soft` color-preserving whiten, and `invert` color inversion) with direct A4 PDF export.
+- **Image → Text (Multi-Language OCR)**: Extract text and symbols from images in any language (`eng`, `nep`, `hin`, `ara`, `chi_sim`, `jpn`, `kor`, `rus`, `eng+nep`, etc.) via Tesseract OCR with optional C++20 shadow pre-cleaning.
+- **Live File Preview**: Preview images, PDFs, DOCX, Markdown, JSON, CSV, and SVG files directly inside the desktop GUI.
+- **Multiple Images → 1 PDF**: Combine JPEG, JPG, PNG, WebP, BMP, and TIFF into a single PDF with configurable page size (`auto`, `a4`, `letter`), fit mode (`cover`/`contain`/`stretch`), orientation (`portrait` / `landscape`), and margins.
 - **PDF Tools**:
   - **Split 1 PDF → Multiple PDFs**: Every page, fixed chunk size (e.g., every 2 pages), or custom ranges (e.g., `1-3,4-6,8`).
   - **Merge Multiple PDFs → 1 PDF**.
@@ -214,6 +217,14 @@ omni-cli txt2pdf -i notes.md -o notes.pdf
 
 # Video -> Audio
 omni-cli vid2aud -i video.mp4 -o track.mp3 -f mp3 -b 320k
+
+# Remove paper shadows for clean A4 printing (B&W, soft color-preserving, or invert)
+omni-cli doc-scan -i photo.jpg -o printable_a4.pdf --mode bw --a4-pdf
+omni-cli doc-scan -i dark_notes.png -o inverted.png --mode invert
+
+# Extract text from an image in any language (requires Tesseract on PATH)
+omni-cli ocr -i scan.jpg -o extracted.txt --lang eng
+omni-cli ocr -i multi_lang.png --lang eng+nep+hin
 
 # Base64 Data URI & JSON/CSV
 omni-cli base64 icon.png

@@ -14,6 +14,7 @@ use omni_core::media::{
     video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
 };
 use omni_core::native::{analyze_file, recover_jpeg_bytes};
+use omni_core::ocr::{clean_document_image, extract_text_from_image, DocCleanMode, DocScanOptions};
 use omni_core::pdf_editor::{
     pdf_delete_pages, pdf_reorder_pages, pdf_set_metadata, pdf_stamp_text, PdfMetadataUpdate,
 };
@@ -304,6 +305,36 @@ enum Commands {
         text: String,
         #[arg(short, long)]
         output: PathBuf,
+    },
+
+    /* Remove paper shadows/background in C++20 (B&W print, soft whiten, invert) -> image or A4 PDF. */
+    DocScan {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value = "bw")]
+        mode: String,
+        #[arg(long, default_value_t = 24)]
+        radius: i32,
+        #[arg(long, default_value_t = 0.14)]
+        sensitivity: f32,
+        #[arg(long, default_value_t = false)]
+        invert: bool,
+        #[arg(long, default_value_t = false)]
+        a4_pdf: bool,
+    },
+
+    /* Extract text from an image in any language/script using Tesseract OCR. */
+    Ocr {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(short, long, default_value = "eng")]
+        lang: String,
+        #[arg(long, default_value_t = true)]
+        preprocess: bool,
     },
 
     /* Convert an image between formats (e.g. png -> jpg, webp -> png). */
@@ -678,6 +709,40 @@ fn main() {
         Commands::Qr { text, output } => generate_qr_svg(&text).and_then(|svg| {
             std::fs::write(&output, svg)?;
             println!("Saved QR SVG: {}", output.display());
+            Ok(())
+        }),
+        Commands::DocScan {
+            input,
+            output,
+            mode,
+            radius,
+            sensitivity,
+            invert,
+            a4_pdf,
+        } => {
+            let opts = DocScanOptions {
+                mode: DocCleanMode::from_str_loose(&mode),
+                window_radius: radius,
+                sensitivity,
+                invert,
+                export_a4_pdf: a4_pdf,
+            };
+            clean_document_image(&input, &output, &opts).map(|_| {
+                println!("Saved cleaned document: {}", output.display());
+            })
+        }
+        Commands::Ocr {
+            input,
+            output,
+            lang,
+            preprocess,
+        } => extract_text_from_image(&input, &lang, preprocess).and_then(|text| {
+            if let Some(out) = output {
+                std::fs::write(&out, &text)?;
+                println!("Saved OCR text to {}", out.display());
+            } else {
+                println!("{text}");
+            }
             Ok(())
         }),
         Commands::ImgConvert { input, output } => convert_image(&input, &output).map(|_| {

@@ -129,6 +129,25 @@ int omni_hex_encode(
     size_t* out_len
 );
 
+/* Paper document shadow/background removal in C++20 using integral-image adaptive thresholding. */
+int omni_doc_clean_background(
+    uint8_t* rgba,
+    uint32_t width,
+    uint32_t height,
+    int window_radius,
+    float sensitivity,
+    uint8_t invert_output
+);
+
+/* Soft paper whitening in C++20: removes gray shadows while preserving colored ink/stamps. */
+int omni_doc_whiten_soft(
+    uint8_t* rgba,
+    uint32_t width,
+    uint32_t height,
+    int window_radius,
+    uint8_t invert_output
+);
+
 #ifdef __cplusplus
 }
 #endif
