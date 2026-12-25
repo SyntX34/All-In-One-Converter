@@ -12,6 +12,7 @@ use omni_core::image_tools::{
     ImageTransformOptions, ResizeQuality, SvgMode, SvgOptions,
 };
 use omni_core::media::{
+    extract_audio_track, extract_subtitle_track, mux_video_tracks, probe_media_tracks,
     video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
 };
 use omni_core::native::{
@@ -414,6 +415,45 @@ enum Commands {
         input: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
+    },
+
+    /* List all video, audio, and subtitle tracks inside an MKV/MP4 container. */
+    VidTracks {
+        input: PathBuf,
+    },
+
+    /* Extract an embedded subtitle track (0-based index) to .srt, .ass, or .vtt. */
+    VidExtractSub {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value_t = 0)]
+        track: usize,
+    },
+
+    /* Extract a specific embedded audio track (0-based index) losslessly. */
+    VidExtractTrack {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long, default_value_t = 0)]
+        track: usize,
+    },
+
+    /* Losslessly mux multiple audio tracks and subtitle files into a video (MKV/MP4). */
+    VidMux {
+        #[arg(short, long)]
+        video: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(short, long)]
+        audio: Vec<PathBuf>,
+        #[arg(short, long)]
+        sub: Vec<PathBuf>,
+        #[arg(long, default_value_t = true)]
+        keep_audio: bool,
     },
 
     /* Extract text from an image in any language/script using Tesseract OCR. */
@@ -896,6 +936,37 @@ fn main() {
         }),
         Commands::Md2docx { input, output } => markdown_to_docx(&input, &output).map(|_| {
             println!("Converted Markdown to DOCX: {}", output.display());
+        }),
+        Commands::VidTracks { input } => probe_media_tracks(&input).map(|json| {
+            println!("{json}");
+        }),
+        Commands::VidExtractSub {
+            input,
+            output,
+            track,
+        } => extract_subtitle_track(&input, &output, track).map(|_| {
+            println!("Extracted subtitle track {track} to {}", output.display());
+        }),
+        Commands::VidExtractTrack {
+            input,
+            output,
+            track,
+        } => extract_audio_track(&input, &output, track).map(|_| {
+            println!("Extracted audio track {track} to {}", output.display());
+        }),
+        Commands::VidMux {
+            video,
+            output,
+            audio,
+            sub,
+            keep_audio,
+        } => mux_video_tracks(&video, &audio, &sub, keep_audio, &output).map(|_| {
+            println!(
+                "Muxed {} audio + {} subtitle track(s) into {}",
+                audio.len(),
+                sub.len(),
+                output.display()
+            );
         }),
         Commands::Ocr {
             input,

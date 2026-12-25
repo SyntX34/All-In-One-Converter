@@ -242,3 +242,129 @@ pub fn video_to_gif(input: &Path, output: &Path, fps: u32, width: u32) -> Result
 pub fn audio_convert(input: &Path, output: &Path, opts: &AudioOptions) -> Result<PathBuf> {
     video_to_audio(input, output, opts)
 }
+
+/* Lists all video, audio, and subtitle streams inside an MKV/MP4/WebM container via ffprobe. */
+pub fn probe_media_tracks(input: &Path) -> Result<String> {
+    let ffprobe_bin = crate::settings::resolve_tool_path("ffprobe")
+        .or_else(|| {
+            crate::settings::resolve_tool_path("ffmpeg")
+                .and_then(|p| p.parent().map(|d| d.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" })))
+                .filter(|p| p.exists())
+        })
+        .unwrap_or_else(|| PathBuf::from("ffprobe"));
+
+    let out = Command::new(ffprobe_bin)
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
+        .arg(input)
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffprobe: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!("ffprobe error: {stderr}")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/* Extracts a specific embedded subtitle track (0-based subtitle index) to .srt, .ass, or .vtt. */
+pub fn extract_subtitle_track(input: &Path, output: &Path, track_index: usize) -> Result<()> {
+    let ffmpeg_bin = crate::settings::resolve_tool_path("ffmpeg")
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+    let map = format!("0:s:{track_index}");
+
+    let out = Command::new(ffmpeg_bin)
+        .args(["-y", "-i"])
+        .arg(input)
+        .args(["-map", &map])
+        .arg(output)
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!(
+            "Subtitle extraction failed (track {track_index}): {stderr}"
+        )));
+    }
+    Ok(())
+}
+
+/* Extracts a specific audio track (0-based audio index) losslessly without re-encoding. */
+pub fn extract_audio_track(input: &Path, output: &Path, track_index: usize) -> Result<()> {
+    let ffmpeg_bin = crate::settings::resolve_tool_path("ffmpeg")
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+    let map = format!("0:a:{track_index}");
+
+    let out = Command::new(ffmpeg_bin)
+        .args(["-y", "-i"])
+        .arg(input)
+        .args(["-map", &map, "-vn", "-c:a", "copy"])
+        .arg(output)
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!(
+            "Audio track extraction failed (track {track_index}): {stderr}"
+        )));
+    }
+    Ok(())
+}
+
+/* Losslessly muxes a video with multiple external audio tracks and subtitle tracks into MKV/MP4. */
+pub fn mux_video_tracks(
+    video: &Path,
+    audio_tracks: &[PathBuf],
+    subtitle_tracks: &[PathBuf],
+    keep_original_audio: bool,
+    output: &Path,
+) -> Result<()> {
+    let ffmpeg_bin = crate::settings::resolve_tool_path("ffmpeg")
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.args(["-y", "-i"]).arg(video);
+
+    for aud in audio_tracks {
+        cmd.arg("-i").arg(aud);
+    }
+    for sub in subtitle_tracks {
+        cmd.arg("-i").arg(sub);
+    }
+
+    cmd.args(["-map", "0:v"]);
+    if keep_original_audio {
+        cmd.args(["-map", "0:a?"]);
+    }
+    cmd.args(["-map", "0:s?"]);
+
+    let mut input_idx = 1usize;
+    for _ in audio_tracks {
+        cmd.args(["-map", &format!("{input_idx}:a")]);
+        input_idx += 1;
+    }
+    for _ in subtitle_tracks {
+        cmd.args(["-map", &format!("{input_idx}:s")]);
+        input_idx += 1;
+    }
+
+    cmd.args(["-c", "copy"]).arg(output);
+
+    let out = cmd
+        .output()
+        .map_err(|e| OmniError::ExternalTool(format!("Failed to invoke ffmpeg: {e}")))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(OmniError::ExternalTool(format!("Muxing failed: {stderr}")));
+    }
+    Ok(())
+}
