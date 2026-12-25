@@ -15,6 +15,7 @@ use omni_core::media::{
     extract_audio_track, extract_subtitle_track, mux_video_tracks, probe_media_tracks,
     video_to_audio, video_to_gif, video_to_video, AudioFormat, AudioOptions, VideoOptions,
 };
+use omni_core::metadata::{inspect_deep_file_details, strip_exif_file};
 use omni_core::native::{
     analyze_file, bytes_to_binary_native, hex_encode_native, recover_jpeg_bytes,
 };
@@ -415,6 +416,21 @@ enum Commands {
         input: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
+    },
+
+    /* Show deep file metadata (EXIF device, GPS, date, bitmap, PDF pages, SHA-256, CRC32). */
+    Metadata {
+        input: PathBuf,
+    },
+
+    /* Losslessly strip EXIF/GPS/camera metadata from a JPEG photo. */
+    StripExif {
+        #[arg(short, long)]
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = true)]
+        backup: bool,
     },
 
     /* List all video, audio, and subtitle tracks inside an MKV/MP4 container. */
@@ -936,6 +952,19 @@ fn main() {
         }),
         Commands::Md2docx { input, output } => markdown_to_docx(&input, &output).map(|_| {
             println!("Converted Markdown to DOCX: {}", output.display());
+        }),
+        Commands::Metadata { input } => inspect_deep_file_details(&input).map(|details| {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&details).unwrap_or_default()
+            );
+        }),
+        Commands::StripExif {
+            input,
+            output,
+            backup,
+        } => strip_exif_file(&input, &output, backup).map(|_| {
+            println!("Stripped EXIF/GPS metadata safely to {}", output.display());
         }),
         Commands::VidTracks { input } => probe_media_tracks(&input).map(|json| {
             println!("{json}");

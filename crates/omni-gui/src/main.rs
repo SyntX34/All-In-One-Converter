@@ -1196,22 +1196,39 @@ impl OmniGuiApp {
     }
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.heading("C++20 Native File Inspector");
+        ui.heading("C++20 Deep File & EXIF Inspector");
+        ui.label(RichText::new("Inspect format, size, bitmap depth, EXIF camera/device/date/GPS, SHA-256, and strip privacy metadata.").weak());
         ui.add_space(12.0);
         card_frame(self.settings.theme).show(ui, |ui| {
-            if primary_button(ui, "Analyze File").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_file() {
-                    match analyze_file(&p) {
-                        Ok(info) => {
-                            self.inspect_output = serde_json::to_string_pretty(&info).unwrap_or_default();
-                            self.status = format!("Analyzed {}", p.display());
+            ui.horizontal(|ui| {
+                if primary_button(ui, "Inspect File").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                        match omni_core::metadata::inspect_deep_file_details(&p) {
+                            Ok(info) => {
+                                self.inspect_output = serde_json::to_string_pretty(&info).unwrap_or_default();
+                                self.status = format!("Inspected {}", p.display());
+                            }
+                            Err(e) => self.status = format!("Error: {e}"),
                         }
-                        Err(e) => self.status = format!("Error: {e}"),
                     }
                 }
-            }
+                if secondary_button(ui, "Strip JPEG EXIF/GPS").clicked() {
+                    if let Some(src) = rfd::FileDialog::new().add_filter("JPEG", &["jpg", "jpeg"]).pick_file() {
+                        let default_name = default_export_name(Some(&src), "clean", "jpg");
+                        if let Some(out) = rfd::FileDialog::new().set_file_name(&default_name).add_filter("JPEG", &["jpg", "jpeg"]).save_file() {
+                            match omni_core::metadata::strip_exif_file(&src, &out, true) {
+                                Ok(_) => self.status = format!("Stripped EXIF/GPS safely to {}", out.display()),
+                                Err(e) => self.status = format!("Error: {e}"),
+                            }
+                        }
+                    }
+                }
+            });
             if !self.inspect_output.is_empty() {
-                ui.code(&self.inspect_output);
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    ui.code(&self.inspect_output);
+                });
             }
         });
     }

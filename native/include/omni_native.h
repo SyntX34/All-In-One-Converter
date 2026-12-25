@@ -187,6 +187,28 @@ int omni_bytes_to_binary(
     size_t* out_len
 );
 
+typedef struct OmniExifInfo {
+    uint8_t has_exif;
+    uint8_t has_gps;
+    char camera_make[64];
+    char camera_model[64];
+    char software[64];
+    char date_taken[32];
+    double gps_lat;
+    double gps_lon;
+} OmniExifInfo;
+
+/* Parses JPEG EXIF device/date/GPS metadata in C++20. */
+int omni_parse_jpeg_exif(const uint8_t* data, size_t len, OmniExifInfo* out);
+
+/* Losslessly strips EXIF/GPS/XMP/Comment segments from a JPEG in C++20. */
+int omni_strip_jpeg_metadata(
+    const uint8_t* data,
+    size_t len,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -16,6 +16,30 @@ struct OmniFileAnalysisC {
 }
 
 #[repr(C)]
+struct OmniExifInfoC {
+    has_exif: u8,
+    has_gps: u8,
+    camera_make: [c_char; 64],
+    camera_model: [c_char; 64],
+    software: [c_char; 64],
+    date_taken: [c_char; 32],
+    gps_lat: f64,
+    gps_lon: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExifInfo {
+    pub has_exif: bool,
+    pub has_gps: bool,
+    pub camera_make: String,
+    pub camera_model: String,
+    pub software: String,
+    pub date_taken: String,
+    pub gps_lat: f64,
+    pub gps_lon: f64,
+}
+
+#[repr(C)]
 pub struct OmniIcoFrameC {
     pub dimension: u32,
     pub png_data: *const u8,
@@ -105,6 +129,13 @@ extern "C" {
         out_len: *mut usize,
     ) -> i32;
     fn omni_bytes_to_binary(
+        data: *const u8,
+        len: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32;
+    fn omni_parse_jpeg_exif(data: *const u8, len: usize, out: *mut OmniExifInfoC) -> i32;
+    fn omni_strip_jpeg_metadata(
         data: *const u8,
         len: usize,
         out_ptr: *mut *mut u8,
@@ -446,6 +477,45 @@ pub fn bytes_to_binary_native(data: &[u8]) -> Result<String> {
     }
     let bytes = unsafe { take_native_buffer(ptr, len) };
     String::from_utf8(bytes).map_err(|e| OmniError::Native(e.to_string()))
+}
+
+pub fn parse_jpeg_exif_native(data: &[u8]) -> Result<ExifInfo> {
+    let mut raw = OmniExifInfoC {
+        has_exif: 0,
+        has_gps: 0,
+        camera_make: [0; 64],
+        camera_model: [0; 64],
+        software: [0; 64],
+        date_taken: [0; 32],
+        gps_lat: 0.0,
+        gps_lon: 0.0,
+    };
+    let rc = unsafe { omni_parse_jpeg_exif(data.as_ptr(), data.len(), &mut raw) };
+    if rc != 0 {
+        return Err(OmniError::Native(format!("omni_parse_jpeg_exif failed: {rc}")));
+    }
+    Ok(ExifInfo {
+        has_exif: raw.has_exif != 0,
+        has_gps: raw.has_gps != 0,
+        camera_make: c_char_array_to_string(&raw.camera_make),
+        camera_model: c_char_array_to_string(&raw.camera_model),
+        software: c_char_array_to_string(&raw.software),
+        date_taken: c_char_array_to_string(&raw.date_taken),
+        gps_lat: raw.gps_lat,
+        gps_lon: raw.gps_lon,
+    })
+}
+
+pub fn strip_jpeg_metadata_native(data: &[u8]) -> Result<Vec<u8>> {
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut len: usize = 0;
+    let rc = unsafe { omni_strip_jpeg_metadata(data.as_ptr(), data.len(), &mut ptr, &mut len) };
+    if rc != 0 || ptr.is_null() {
+        return Err(OmniError::Native(format!(
+            "omni_strip_jpeg_metadata failed: {rc}"
+        )));
+    }
+    Ok(unsafe { take_native_buffer(ptr, len) })
 }
 
 #[cfg(test)]

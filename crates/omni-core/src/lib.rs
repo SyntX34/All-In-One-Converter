@@ -5,6 +5,7 @@ pub mod doc_pdf;
 pub mod image_pdf;
 pub mod image_tools;
 pub mod media;
+pub mod metadata;
 pub mod native;
 pub mod ocr;
 pub mod pdf_editor;

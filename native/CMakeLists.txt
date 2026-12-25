@@ -15,6 +15,7 @@ add_library(omni_native STATIC
     src/doc_scan.cpp
     src/tool_locator.cpp
     src/image_enhance.cpp
+    src/exif_inspector.cpp
 )
 
 target_include_directories(omni_native PUBLIC
