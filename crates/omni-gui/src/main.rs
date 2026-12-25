@@ -44,7 +44,6 @@ const ACCENT_HOVER: Color32 = Color32::from_rgb(37, 99, 235);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Preview,
     OcrAndScan,
     ImagesToPdf,
     PdfTools,
@@ -105,12 +104,13 @@ struct OmniGuiApp {
     edit_docx_replace: String,
     edit_create_backup: bool,
 
-    /* File Previewer */
+    /* Integrated Zoomable Previewer */
     preview_path: Option<PathBuf>,
     preview_meta: String,
     preview_text: String,
     preview_texture: Option<egui::TextureHandle>,
     preview_dims: Option<(u32, u32)>,
+    preview_zoom: f32,
 
     /* OCR & Paper Shadow Remover */
     scan_input: Option<PathBuf>,
@@ -176,6 +176,7 @@ impl OmniGuiApp {
             preview_text: String::new(),
             preview_texture: None,
             preview_dims: None,
+            preview_zoom: 1.0,
             scan_input: None,
             scan_mode: "bw".to_string(),
             scan_sensitivity: 0.14,
@@ -296,11 +297,6 @@ impl eframe::App for OmniGuiApp {
         });
         if !dropped.is_empty() {
             match self.tab {
-                Tab::Preview => {
-                    if let Some(first) = dropped.into_iter().next() {
-                        self.load_preview(ctx, first);
-                    }
-                }
                 Tab::ImagesToPdf => {
                     let count = dropped.len();
                     self.img_inputs.extend(dropped);
@@ -319,21 +315,21 @@ impl eframe::App for OmniGuiApp {
                 Tab::OcrAndScan => {
                     if let Some(first) = dropped.into_iter().next() {
                         self.scan_input = Some(first.clone());
-                        self.ocr_input = Some(first);
-                        self.status = "Loaded dropped image into OCR & Doc Scanner.".into();
+                        self.ocr_input = Some(first.clone());
+                        self.load_preview(ctx, first);
                     }
                 }
                 Tab::Inspector => {
                     if let Some(first) = dropped.into_iter().next() {
-                        if let Ok(info) = analyze_file(&first) {
+                        if let Ok(info) = omni_core::metadata::inspect_deep_file_details(&first) {
                             self.inspect_output = serde_json::to_string_pretty(&info).unwrap_or_default();
-                            self.status = format!("Analyzed {}", first.display());
+                            self.status = format!("Inspected {}", first.display());
                         }
                     }
                 }
                 _ => {
                     if let Some(first) = dropped.into_iter().next() {
-                        self.tab = Tab::Preview;
+                        self.tab = Tab::Editor;
                         self.load_preview(ctx, first);
                     }
                 }
@@ -362,7 +358,6 @@ impl eframe::App for OmniGuiApp {
                 ui.add_space(8.0);
 
                 let nav = [
-                    (Tab::Preview, "File Preview"),
                     (Tab::OcrAndScan, "OCR & Doc Scanner"),
                     (Tab::ImagesToPdf, "Images  ->  1 PDF"),
                     (Tab::PdfTools, "PDF Split & Merge"),
@@ -437,11 +432,10 @@ impl eframe::App for OmniGuiApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.set_max_width(860.0);
                     match self.tab {
-                        Tab::Preview => self.ui_preview(ctx, ui),
-                        Tab::OcrAndScan => self.ui_ocr_and_scan(ui),
+                        Tab::OcrAndScan => self.ui_ocr_and_scan(ctx, ui),
                         Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
                         Tab::PdfTools => self.ui_pdf_tools(ui),
-                        Tab::Editor => self.ui_editor(ui),
+                        Tab::Editor => self.ui_editor(ctx, ui),
                         Tab::ImageTools => self.ui_image_tools(ui),
                         Tab::Documents => self.ui_documents(ui),
                         Tab::VideoToAudio => self.ui_video_to_audio(ui),
@@ -523,40 +517,55 @@ impl OmniGuiApp {
         self.preview_path = Some(path);
     }
 
-    fn ui_preview(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.heading("File Preview");
-        ui.label(RichText::new("Preview supported images, PDFs, DOCX, Markdown, JSON, CSV, and SVG files.").weak());
-        ui.add_space(12.0);
-
+    /* Reusable zoomable & pannable preview canvas embedded directly inside Editor / Scanner. */
+    fn ui_zoomable_preview(&mut self, ui: &mut egui::Ui) {
+        if self.preview_path.is_none() {
+            return;
+        }
+        ui.add_space(14.0);
         card_frame(self.settings.theme).show(ui, |ui| {
-            if primary_button(ui, "Open File to Preview").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_file() {
-                    self.load_preview(ctx, p);
-                }
-            }
-
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Live Preview").size(16.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Fit").clicked() {
+                        self.preview_zoom = 1.0;
+                    }
+                    if ui.button("+").clicked() {
+                        self.preview_zoom = (self.preview_zoom + 0.25).min(4.0);
+                    }
+                    ui.add(egui::Slider::new(&mut self.preview_zoom, 0.25..=4.0).show_value(false));
+                    if ui.button("-").clicked() {
+                        self.preview_zoom = (self.preview_zoom - 0.25).max(0.25);
+                    }
+                    ui.label(RichText::new(format!("{}%", (self.preview_zoom * 100.0).round() as i32)).weak());
+                });
+            });
             if let Some(ref p) = self.preview_path {
-                ui.add_space(8.0);
-                ui.label(RichText::new(p.display().to_string()).strong());
-                ui.label(RichText::new(&self.preview_meta).weak());
-                ui.separator();
+                ui.label(RichText::new(format!("{} • {}", p.display(), self.preview_meta)).size(12.5).weak());
             }
+            ui.separator();
 
             if let Some(ref tex) = self.preview_texture {
                 let (w, h) = self.preview_dims.unwrap_or((400, 300));
-                let max_w = 760.0_f32;
-                let max_h = 440.0_f32;
-                let scale = (max_w / w as f32).min(max_h / h as f32).min(1.0);
-                ui.image((tex.id(), Vec2::new(w as f32 * scale, h as f32 * scale)));
+                let base_scale = (740.0_f32 / w as f32).min(400.0_f32 / h as f32).min(1.0);
+                let final_size = Vec2::new(
+                    w as f32 * base_scale * self.preview_zoom,
+                    h as f32 * base_scale * self.preview_zoom,
+                );
+                egui::ScrollArea::both()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        ui.image((tex.id(), final_size));
+                    });
             } else if !self.preview_text.is_empty() {
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                     ui.code(&self.preview_text);
                 });
             }
         });
     }
 
-    fn ui_ocr_and_scan(&mut self, ui: &mut egui::Ui) {
+    fn ui_ocr_and_scan(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("OCR & Paper Shadow Remover (C++20)");
         ui.label(RichText::new("Clean photographed paper shadows for A4 printing, invert colors, or extract text in any language.").weak());
         ui.add_space(12.0);
@@ -564,9 +573,13 @@ impl OmniGuiApp {
         card_frame(self.settings.theme).show(ui, |ui| {
             ui.label(RichText::new("Paper Shadow & Background Remover (A4 Print Ready)").size(17.0).strong());
             if secondary_button(ui, "Select Photo/Scan").clicked() {
-                self.scan_input = rfd::FileDialog::new()
+                if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
-                    .pick_file();
+                    .pick_file()
+                {
+                    self.scan_input = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.scan_input {
                 ui.label(RichText::new(p.display().to_string()).weak());
@@ -673,6 +686,8 @@ impl OmniGuiApp {
                 });
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
     fn ui_images_to_pdf(&mut self, ui: &mut egui::Ui) {
@@ -860,7 +875,7 @@ impl OmniGuiApp {
         });
     }
 
-    fn ui_editor(&mut self, ui: &mut egui::Ui) {
+    fn ui_editor(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("PDF & Document Editor");
         ui.checkbox(&mut self.edit_create_backup, "Create .bak backup automatically when overwriting");
         ui.add_space(10.0);
@@ -868,7 +883,10 @@ impl OmniGuiApp {
         card_frame(self.settings.theme).show(ui, |ui| {
             ui.label(RichText::new("PDF Editor — Metadata, Watermark Stamp & Delete Pages").size(17.0).strong());
             if secondary_button(ui, "Open PDF").clicked() {
-                self.edit_pdf_path = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file();
+                if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                    self.edit_pdf_path = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.edit_pdf_path {
                 ui.label(RichText::new(format!("Loaded: {}", p.display())).weak());
@@ -936,7 +954,10 @@ impl OmniGuiApp {
         card_frame(self.settings.theme).show(ui, |ui| {
             ui.label(RichText::new("DOCX Editor — Format-Preserving Find & Replace").size(17.0).strong());
             if secondary_button(ui, "Open DOCX").clicked() {
-                self.edit_docx_path = rfd::FileDialog::new().add_filter("Word Document", &["docx"]).pick_file();
+                if let Some(p) = rfd::FileDialog::new().add_filter("Word Document", &["docx"]).pick_file() {
+                    self.edit_docx_path = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.edit_docx_path {
                 ui.label(RichText::new(format!("Loaded: {}", p.display())).weak());
@@ -959,6 +980,8 @@ impl OmniGuiApp {
                 }
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
     fn ui_image_tools(&mut self, ui: &mut egui::Ui) {
