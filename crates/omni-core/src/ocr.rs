@@ -96,32 +96,9 @@ pub fn clean_document_image(input: &Path, output: &Path, opts: &DocScanOptions) 
     }
 }
 
-/* Resolves Tesseract binary from PATH or standard Windows install directories. */
+/* Resolves Tesseract binary via the C++20 native tool locator. */
 fn find_tesseract_binary() -> Option<std::path::PathBuf> {
-    if Command::new("tesseract").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
-        return Some(std::path::PathBuf::from("tesseract"));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let mut candidates = vec![
-            std::path::PathBuf::from(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            std::path::PathBuf::from(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ];
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            candidates.push(
-                std::path::PathBuf::from(local)
-                    .join("Programs")
-                    .join("Tesseract-OCR")
-                    .join("tesseract.exe"),
-            );
-        }
-        for c in candidates {
-            if c.exists() {
-                return Some(c);
-            }
-        }
-    }
-    None
+    crate::native::find_tool_native("tesseract")
 }
 
 /* Built-in Windows 10/11 WinRT OCR fallback when Tesseract is not installed. */

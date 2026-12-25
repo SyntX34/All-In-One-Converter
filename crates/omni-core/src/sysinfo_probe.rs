@@ -104,7 +104,9 @@ pub fn collect_hardware_info() -> HardwareInfo {
         total_ram_mb,
         available_ram_mb,
         gpus: detect_gpus(),
-        ffmpeg_available: command_exists("ffmpeg", "-version"),
-        libreoffice_available: command_exists("soffice", "--version"),
+        ffmpeg_available: crate::native::find_tool_native("ffmpeg").is_some()
+            || command_exists("ffmpeg", "-version"),
+        libreoffice_available: crate::native::find_tool_native("soffice").is_some()
+            || command_exists("soffice", "--version"),
     }
 }

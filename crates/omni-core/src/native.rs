@@ -73,6 +73,12 @@ extern "C" {
         window_radius: i32,
         invert_output: u8,
     ) -> i32;
+    fn omni_find_tool(
+        tool_name: *const c_char,
+        exe_dir: *const c_char,
+        out_path: *mut c_char,
+        out_cap: usize,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -310,6 +316,26 @@ pub fn doc_whiten_soft_native(
         )));
     }
     Ok(())
+}
+
+/* Resolves soffice, ffmpeg, or tesseract via the C++20 native tool locator. */
+pub fn find_tool_native(tool_name: &str) -> Option<std::path::PathBuf> {
+    let c_name = std::ffi::CString::new(tool_name).ok()?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let c_dir = std::ffi::CString::new(exe_dir).ok()?;
+
+    let mut buf = [0 as c_char; 1024];
+    let rc = unsafe { omni_find_tool(c_name.as_ptr(), c_dir.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+    if rc == 0 {
+        let found = c_char_array_to_string(&buf);
+        if !found.is_empty() {
+            return Some(std::path::PathBuf::from(found));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

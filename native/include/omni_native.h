@@ -148,6 +148,14 @@ int omni_doc_whiten_soft(
     uint8_t invert_output
 );
 
+/* Resolves external/bundled tools (soffice, ffmpeg, tesseract) in C++20. Returns 0 if found. */
+int omni_find_tool(
+    const char* tool_name,
+    const char* exe_dir,
+    char* out_path,
+    size_t out_cap
+);
+
 #ifdef __cplusplus
 }
 #endif

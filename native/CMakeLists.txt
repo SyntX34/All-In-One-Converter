@@ -13,6 +13,7 @@ add_library(omni_native STATIC
     src/image_ops.cpp
     src/data_engine.cpp
     src/doc_scan.cpp
+    src/tool_locator.cpp
 )
 
 target_include_directories(omni_native PUBLIC
