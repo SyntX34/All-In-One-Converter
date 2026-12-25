@@ -19,9 +19,13 @@ use omni_core::pdf_editor::{
 use omni_core::pdf_tools::{merge_pdfs, parse_page_ranges, pdf_info, split_pdf, SplitMode};
 use omni_core::pdf_writer::{FitMode, ImagePdfLayout, PageSize};
 use omni_core::settings::{apply_autostart, load_settings, save_settings, AppSettings, AppTheme};
-use omni_core::sysinfo_probe::{collect_hardware_info, HardwareInfo};
+use omni_core::sysinfo_probe::{
+    collect_hardware_info, sample_self_process, HardwareInfo, ProcessSnapshot,
+};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 struct ProgressState {
     running: bool,
@@ -54,6 +58,7 @@ enum Tab {
     Utilities,
     Inspector,
     Hardware,
+    ProcessViewer,
     Settings,
 }
 
@@ -121,6 +126,15 @@ struct OmniGuiApp {
     ocr_lang: String,
     ocr_preprocess: bool,
     ocr_output: String,
+
+    /* Live Process Viewer */
+    proc_sys: sysinfo::System,
+    proc_last_sample: Instant,
+    proc_snap: ProcessSnapshot,
+    proc_peak_ram_mb: f64,
+    proc_mem_history: VecDeque<f32>,
+    proc_cpu_history: VecDeque<f32>,
+    high_perf_mode: bool,
 }
 
 impl OmniGuiApp {
@@ -185,6 +199,20 @@ impl OmniGuiApp {
             ocr_lang: "eng".to_string(),
             ocr_preprocess: true,
             ocr_output: String::new(),
+            proc_sys: sysinfo::System::new(),
+            proc_last_sample: Instant::now() - Duration::from_secs(2),
+            proc_snap: ProcessSnapshot {
+                pid: std::process::id(),
+                name: "OmniConvert".to_string(),
+                cpu_percent: 0.0,
+                memory_mb: 0.0,
+                virtual_memory_mb: 0.0,
+                run_time_secs: 0,
+            },
+            proc_peak_ram_mb: 0.0,
+            proc_mem_history: VecDeque::with_capacity(60),
+            proc_cpu_history: VecDeque::with_capacity(60),
+            high_perf_mode: false,
         }
     }
 }
@@ -368,6 +396,7 @@ impl eframe::App for OmniGuiApp {
                     (Tab::Utilities, "ZIP, Hash & QR"),
                     (Tab::Inspector, "C++20 Inspector"),
                     (Tab::Hardware, "Hardware Info"),
+                    (Tab::ProcessViewer, "Process Viewer"),
                     (Tab::Settings, "Settings"),
                 ];
 
@@ -433,15 +462,16 @@ impl eframe::App for OmniGuiApp {
                     ui.set_max_width(860.0);
                     match self.tab {
                         Tab::OcrAndScan => self.ui_ocr_and_scan(ctx, ui),
-                        Tab::ImagesToPdf => self.ui_images_to_pdf(ui),
-                        Tab::PdfTools => self.ui_pdf_tools(ui),
+                        Tab::ImagesToPdf => self.ui_images_to_pdf(ctx, ui),
+                        Tab::PdfTools => self.ui_pdf_tools(ctx, ui),
                         Tab::Editor => self.ui_editor(ctx, ui),
-                        Tab::ImageTools => self.ui_image_tools(ui),
-                        Tab::Documents => self.ui_documents(ui),
+                        Tab::ImageTools => self.ui_image_tools(ctx, ui),
+                        Tab::Documents => self.ui_documents(ctx, ui),
                         Tab::VideoToAudio => self.ui_video_to_audio(ui),
                         Tab::Utilities => self.ui_utilities(ui),
                         Tab::Inspector => self.ui_inspector(ui),
                         Tab::Hardware => self.ui_hardware(ui),
+                        Tab::ProcessViewer => self.ui_process_viewer(ctx, ui),
                         Tab::Settings => self.ui_settings(ctx, ui),
                     }
                 });
@@ -690,7 +720,7 @@ impl OmniGuiApp {
         self.ui_zoomable_preview(ui);
     }
 
-    fn ui_images_to_pdf(&mut self, ui: &mut egui::Ui) {
+    fn ui_images_to_pdf(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Multiple Images -> 1 PDF");
         ui.label(RichText::new("Combine JPEG, PNG, WebP, BMP, or TIFF images into one configurable PDF.").weak());
         ui.add_space(14.0);
@@ -702,6 +732,9 @@ impl OmniGuiApp {
                         .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp", "tiff"])
                         .pick_files()
                     {
+                        if let Some(first) = files.first().cloned() {
+                            self.load_preview(ctx, first);
+                        }
                         self.img_inputs.extend(files);
                     }
                 }
@@ -790,9 +823,11 @@ impl OmniGuiApp {
                 }
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
-    fn ui_pdf_tools(&mut self, ui: &mut egui::Ui) {
+    fn ui_pdf_tools(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("PDF Split & Merge");
         ui.add_space(12.0);
 
@@ -800,7 +835,10 @@ impl OmniGuiApp {
             ui.label(RichText::new("Split 1 Multi-Page PDF -> Multiple PDFs").size(17.0).strong());
             ui.add_space(6.0);
             if secondary_button(ui, "Select Source PDF").clicked() {
-                self.pdf_split_input = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file();
+                if let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_file() {
+                    self.pdf_split_input = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.pdf_split_input {
                 ui.label(RichText::new(format!("Source: {}", p.display())).weak());
@@ -873,6 +911,8 @@ impl OmniGuiApp {
                 }
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
     fn ui_editor(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
@@ -984,14 +1024,17 @@ impl OmniGuiApp {
         self.ui_zoomable_preview(ui);
     }
 
-    fn ui_image_tools(&mut self, ui: &mut egui::Ui) {
+    fn ui_image_tools(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("ICO & SVG Converters (C++20 Engine)");
         ui.add_space(12.0);
 
         card_frame(self.settings.theme).show(ui, |ui| {
             ui.label(RichText::new("Image -> Multi-Size ICO").size(17.0).strong());
             if secondary_button(ui, "Select Image").clicked() {
-                self.ico_input = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file();
+                if let Some(p) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file() {
+                    self.ico_input = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.ico_input {
                 ui.label(RichText::new(p.display().to_string()).weak());
@@ -1065,14 +1108,19 @@ impl OmniGuiApp {
                 ui.code(&self.svg_preview);
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
-    fn ui_documents(&mut self, ui: &mut egui::Ui) {
+    fn ui_documents(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("DOCX / TXT / Markdown -> PDF");
         ui.add_space(12.0);
         card_frame(self.settings.theme).show(ui, |ui| {
             if secondary_button(ui, "Select Document").clicked() {
-                self.doc_input = rfd::FileDialog::new().add_filter("Documents", &["docx", "txt", "md"]).pick_file();
+                if let Some(p) = rfd::FileDialog::new().add_filter("Documents", &["docx", "txt", "md"]).pick_file() {
+                    self.doc_input = Some(p.clone());
+                    self.load_preview(ctx, p);
+                }
             }
             if let Some(ref p) = self.doc_input {
                 ui.label(RichText::new(p.display().to_string()).weak());
@@ -1094,6 +1142,8 @@ impl OmniGuiApp {
                 }
             }
         });
+
+        self.ui_zoomable_preview(ui);
     }
 
     fn ui_video_to_audio(&mut self, ui: &mut egui::Ui) {
@@ -1257,14 +1307,155 @@ impl OmniGuiApp {
     }
 
     fn ui_hardware(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Hardware & Environment");
+        ui.horizontal(|ui| {
+            ui.heading("Hardware & Environment");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if secondary_button(ui, "Refresh").clicked() {
+                    self.hw = collect_hardware_info();
+                }
+            });
+        });
         ui.add_space(12.0);
+
+        let hrs = self.hw.uptime_secs / 3600;
+        let mins = (self.hw.uptime_secs % 3600) / 60;
+        let secs = self.hw.uptime_secs % 60;
+
+        ui.columns(4, |cols| {
+            card_frame(self.settings.theme).show(&mut cols[0], |ui| {
+                ui.label(RichText::new(format!("{}C / {}T", self.hw.physical_cores, self.hw.logical_cores)).size(22.0).strong());
+                ui.label(RichText::new(format!("CPU ({} MHz)", self.hw.cpu_freq_mhz)).weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[1], |ui| {
+                ui.label(RichText::new(format!("{:.1} GB", self.hw.total_ram_mb as f64 / 1024.0)).size(22.0).strong());
+                ui.label(RichText::new(format!("RAM ({:.1} GB free)", self.hw.available_ram_mb as f64 / 1024.0)).weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[2], |ui| {
+                ui.label(RichText::new(format!("{:.1} GB", self.hw.total_swap_mb as f64 / 1024.0)).size(22.0).strong());
+                ui.label(RichText::new(format!("Pagefile ({:.1} GB used)", self.hw.used_swap_mb as f64 / 1024.0)).weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[3], |ui| {
+                ui.label(RichText::new(format!("{hrs}h {mins}m {secs}s")).size(22.0).strong());
+                ui.label(RichText::new("System Uptime").weak());
+            });
+        });
+
+        ui.add_space(14.0);
         card_frame(self.settings.theme).show(ui, |ui| {
-            if secondary_button(ui, "Refresh Hardware").clicked() {
-                self.hw = collect_hardware_info();
+            ui.label(RichText::new("System & Processor").size(17.0).strong());
+            ui.separator();
+            kv_row(ui, "Operating System", &format!("{} {} ({} / {}-bit)", self.hw.os_name, self.hw.os_version, self.hw.architecture, self.hw.pointer_width_bits));
+            kv_row(ui, "Processor", &self.hw.cpu_brand);
+            kv_row(ui, "Clock Speed", &format!("{} MHz", self.hw.cpu_freq_mhz));
+            kv_row(ui, "Cores / Threads", &format!("{} physical / {} logical", self.hw.physical_cores, self.hw.logical_cores));
+            for (idx, g) in self.hw.gpu_details.iter().enumerate() {
+                kv_row(
+                    ui,
+                    &format!("GPU #{}", idx + 1),
+                    &format!("{} • {} MB VRAM • Driver {}", g.name, g.vram_mb, g.driver_version),
+                );
             }
+        });
+
+        ui.add_space(14.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("External Tools & Integrations").size(17.0).strong());
+            ui.separator();
+            tool_status_row(ui, "LibreOffice (soffice)", self.hw.libreoffice_available, &self.hw.libreoffice_path);
+            tool_status_row(ui, "FFmpeg", self.hw.ffmpeg_available, &self.hw.ffmpeg_path);
+            tool_status_row(ui, "Tesseract OCR", self.hw.tesseract_available, &self.hw.tesseract_path);
+        });
+    }
+
+    fn ui_process_viewer(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        if self.proc_last_sample.elapsed() >= Duration::from_secs(1) {
+            self.proc_snap = sample_self_process(&mut self.proc_sys);
+            if self.proc_snap.memory_mb > self.proc_peak_ram_mb {
+                self.proc_peak_ram_mb = self.proc_snap.memory_mb;
+            }
+            if self.proc_mem_history.len() >= 60 {
+                self.proc_mem_history.pop_front();
+            }
+            if self.proc_cpu_history.len() >= 60 {
+                self.proc_cpu_history.pop_front();
+            }
+            self.proc_mem_history.push_back(self.proc_snap.memory_mb as f32);
+            self.proc_cpu_history.push_back(self.proc_snap.cpu_percent);
+            self.proc_last_sample = Instant::now();
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+
+        ui.heading("Process Viewer");
+        ui.label(RichText::new("What OmniConvert is using right now. Updated every second while this page is open.").weak());
+        ui.add_space(10.0);
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("High Performance Mode").strong());
+            ui.checkbox(&mut self.high_perf_mode, "Reduce extra UI work on low-end PCs");
+        });
+        ui.add_space(10.0);
+
+        ui.columns(4, |cols| {
+            card_frame(self.settings.theme).show(&mut cols[0], |ui| {
+                ui.label(RichText::new(format!("{:.1} MB", self.proc_snap.memory_mb)).size(24.0).strong());
+                ui.label(RichText::new("Memory").weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[1], |ui| {
+                ui.label(RichText::new(format!("{:.1} MB", self.proc_snap.virtual_memory_mb)).size(24.0).strong());
+                ui.label(RichText::new("Virtual / Commit").weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[2], |ui| {
+                ui.label(RichText::new(format!("{:.1}%", self.proc_snap.cpu_percent)).size(24.0).strong());
+                ui.label(RichText::new("Processor").weak());
+            });
+            card_frame(self.settings.theme).show(&mut cols[3], |ui| {
+                ui.label(RichText::new(format!("{:.1} MB", self.proc_peak_ram_mb)).size(24.0).strong());
+                ui.label(RichText::new("Peak RAM").weak());
+            });
+        });
+
+        ui.add_space(12.0);
+        ui.columns(2, |cols| {
+            let max_mem = self.proc_mem_history.iter().copied().fold(64.0_f32, f32::max) * 1.25;
+            card_frame(self.settings.theme).show(&mut cols[0], |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Memory, last minute").weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{:.0} MB", max_mem)).weak());
+                    });
+                });
+                draw_sparkline(ui, &self.proc_mem_history, max_mem, Color32::from_rgb(59, 130, 246));
+            });
+
+            let max_cpu = self.proc_cpu_history.iter().copied().fold(25.0_f32, f32::max) * 1.25;
+            card_frame(self.settings.theme).show(&mut cols[1], |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Processor, last minute").weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{:.0}%", max_cpu)).weak());
+                    });
+                });
+                draw_sparkline(ui, &self.proc_cpu_history, max_cpu, Color32::from_rgb(34, 197, 94));
+            });
+        });
+
+        ui.add_space(14.0);
+        card_frame(self.settings.theme).show(ui, |ui| {
+            ui.label(RichText::new("OmniConvert in detail").size(17.0).strong());
+            ui.separator();
+            kv_row(ui, "Process Name", &self.proc_snap.name);
+            kv_row(ui, "PID", &self.proc_snap.pid.to_string());
+            kv_row(ui, "Reserved memory (commit)", &format!("{:.1} MB", self.proc_snap.virtual_memory_mb));
+            kv_row(ui, "Most in RAM since started", &format!("{:.1} MB", self.proc_peak_ram_mb));
+            kv_row(ui, "Running for", &format!("{} s", self.proc_snap.run_time_secs));
             ui.add_space(8.0);
-            ui.code(serde_json::to_string_pretty(&self.hw).unwrap_or_default());
+            if secondary_button(ui, "Free unused memory").clicked() {
+                self.preview_texture = None;
+                self.preview_text.clear();
+                self.svg_preview.clear();
+                self.inspect_output.clear();
+                self.status = "Released cached preview textures and buffers.".into();
+            }
         });
     }
 
@@ -1372,6 +1563,63 @@ impl OmniGuiApp {
             }
         });
     }
+}
+
+fn kv_row(ui: &mut egui::Ui, key: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(key).weak());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).strong());
+        });
+    });
+}
+
+fn tool_status_row(ui: &mut egui::Ui, name: &str, available: bool, path: &str) {
+    ui.horizontal(|ui| {
+        let badge_color = if available {
+            Color32::from_rgb(34, 197, 94)
+        } else {
+            Color32::from_rgb(239, 68, 68)
+        };
+        let badge = if available { "Available" } else { "Not Found" };
+        ui.label(RichText::new(name).strong());
+        ui.label(RichText::new(format!("[{badge}]")).color(badge_color).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(path).size(12.5).weak());
+        });
+    });
+}
+
+fn draw_sparkline(ui: &mut egui::Ui, samples: &VecDeque<f32>, max_val: f32, color: Color32) {
+    let desired = Vec2::new(ui.available_width(), 90.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(6), ui.visuals().extreme_bg_color);
+
+    if samples.len() < 2 {
+        return;
+    }
+    let max_v = max_val.max(1.0);
+    let count = samples.len();
+    let mut pts = Vec::with_capacity(count);
+    for (i, &val) in samples.iter().enumerate() {
+        let x = rect.left() + (i as f32 / (count - 1).max(1) as f32) * rect.width();
+        let norm = (val / max_v).clamp(0.0, 1.0);
+        let y = rect.bottom() - norm * (rect.height() - 8.0) - 4.0;
+        pts.push(egui::pos2(x, y));
+    }
+
+    let fill_color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45);
+    for i in 0..pts.len() - 1 {
+        let poly = vec![
+            pts[i],
+            pts[i + 1],
+            egui::pos2(pts[i + 1].x, rect.bottom()),
+            egui::pos2(pts[i].x, rect.bottom()),
+        ];
+        painter.add(egui::Shape::convex_polygon(poly, fill_color, Stroke::NONE));
+    }
+    painter.add(egui::Shape::line(pts, Stroke::new(2.0_f32, color)));
 }
 
 fn load_app_icon() -> Option<egui::IconData> {
